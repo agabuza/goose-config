@@ -1296,22 +1296,34 @@ t6q() {
   printf '%s\n' "$@" > "$root/.df-inode-q"
 }
 
-# t6 <tmp-root> <cache> <args...> : prov() with TMPDIR and the df shim
-# pinned. Takes $P/bin's `gh`, so no case here can reach GitHub either.
-t6() {
+# t6e <VAR=val...> -- <tmp-root> <cache> <args...> : t6 with those
+# variables added to the run's own environment. A `VAR=val t6 ...`
+# prefix would not do: bash keeps a prefix assignment made to a FUNCTION
+# in effect afterwards, so one case's age setting would leak into every
+# case sourced after it - the same reason the df shim keys off $TMPDIR.
+t6e() {
+  local extra=()
+  while [[ $1 != -- ]]; do extra+=("$1"); shift; done
+  shift
   local root=$1 cache=$2; shift 2
   env PATH="$T6/bin:$P/bin:$PATH" TMPDIR="$root" GSP_CACHE="$cache" \
     GSP_MAIN="$P/main" GSP_SPEC_BASE=dev GSP_REVIEWS="$T6/reviews" \
     GSP_REPO=fixture/repo GOOSE_RECIPE_PATH="$P/recipes" \
     GOOSE_SESSIONS_DB="$P/absent.db" GH_SHIM_CALLS="$cache/gh-calls" \
-    "$repo/bin/gsp" "$@"
+    "${extra[@]}" "$repo/bin/gsp" "$@"
+}
+
+# t6 <tmp-root> <cache> <args...> : prov() with TMPDIR and the df shim
+# pinned. Takes $P/bin's `gh`, so no case here can reach GitHub either.
+t6() {
+  t6e -- "$@"
 }
 
 # --- FR-024: the class globs gsp-index-test.* and nothing else --------
 T="$T6/fr024"; C="$T6/c-fr024"; mkdir -p "$T" "$C"
 mkdir -p "$T/gsp-index-test.aaaaaa" "$T/gsp-index-test.bbbbbb" \
          "$T/unrelated.dir" "$T/g.ZZZZZZ" "$T/gsp-freeze-storefront"
-touch -d '-72 hours' "$T/gsp-index-test.aaaaaa" "$T/gsp-index-test.bbbbbb" \
+touch -d '-3 hours' "$T/gsp-index-test.aaaaaa" "$T/gsp-index-test.bbbbbb" \
       "$T/unrelated.dir" "$T/g.ZZZZZZ" "$T/gsp-freeze-storefront"
 t6q "$T" 10 10
 t6 "$T" "$C" clean --test-tmp --dry-run >"$C/d.out" 2>"$C/d.err" \
@@ -1350,7 +1362,7 @@ mkdir -p "$T/gsp-index-test.owned" "$T/gsp-index-test.unownd" \
          "$T/gsp-index-test.fresh0" "$T/gsp-index-test.deadpd"
 printf '%s\n' "$t6live" > "$T/gsp-index-test.owned.pid"
 printf '999999\n' > "$T/gsp-index-test.deadpd.pid"
-touch -d '-72 hours' "$T/gsp-index-test.owned" "$T/gsp-index-test.unownd" \
+touch -d '-3 hours' "$T/gsp-index-test.owned" "$T/gsp-index-test.unownd" \
       "$T/gsp-index-test.deadpd"
 touch -d '-1 hour' "$T/gsp-index-test.fresh0"
 t6q "$T" 10 10
@@ -1359,15 +1371,15 @@ t6 "$T" "$C" clean --test-tmp >"$C/out" 2>"$C/err" \
        fail "FR-025 --test-tmp failed"; }
 kill "$t6live" 2>/dev/null || true; wait "$t6live" 2>/dev/null || true
 [[ -d "$T/gsp-index-test.owned" ]] \
-  || fail "FR-025 a live .pid sibling did not save a 72h-old dir"; ok
+  || fail "FR-025 a live .pid sibling did not save a 3h-old dir"; ok
 [[ ! -d "$T/gsp-index-test.unownd" ]] \
-  || fail "FR-025 an unowned 72h-old dir survived"; ok
+  || fail "FR-025 an unowned 3h-old dir survived"; ok
 grep -q "removed $T/gsp-index-test.unownd (stale+no-pid)" "$C/err" \
   || fail "FR-025 the no-sibling reason was not named: $(cat "$C/err")"; ok
 [[ -d "$T/gsp-index-test.fresh0" ]] \
   || fail "FR-025 an unowned 1h-old dir went; age is the second test"; ok
 [[ ! -d "$T/gsp-index-test.deadpd" ]] \
-  || fail "FR-025 a dead-pid 72h-old dir survived"; ok
+  || fail "FR-025 a dead-pid 3h-old dir survived"; ok
 grep -q "removed $T/gsp-index-test.deadpd (stale+dead-pid 999999)" "$C/err" \
   || fail "FR-025 the dead-pid reason was not named"; ok
 [[ ! -e "$T/gsp-index-test.deadpd.pid" ]] \
@@ -1387,6 +1399,88 @@ grep -q 'rm -rf "[$]tmp" "[$]tmp[.]pid"' "$repo/tests/run" \
 [[ -r "$tmp.pid" && $(cat "$tmp.pid") == "$$" ]] \
   || fail "FR-025 this very run's sibling does not name this very run"; ok
 
+# --- FR-025: the floor is GSP_CLEAN_TEST_TMP_STALE_HOURS, 2 hours -----
+# The owner's §4.6 decision gives this ONE class an age setting of its
+# own. Three facts the 48-hour reading got wrong, one case each: the
+# default is 2 hours, the new setting is read, and FR-011's
+# GSP_CLEAN_STALE_HOURS does not reach this class in either direction.
+T="$T6/fr025-floor"; C="$T6/c-fr025-floor"; mkdir -p "$T" "$C"
+mkdir -p "$T/gsp-index-test.past02" "$T/gsp-index-test.under2"
+touch -d '-3 hours' "$T/gsp-index-test.past02"
+touch -d '-1 hour' "$T/gsp-index-test.under2"
+t6q "$T" 10 10
+t6 "$T" "$C" clean --test-tmp >"$C/out" 2>"$C/err" \
+  || { cat "$C/err" >&2; fail "FR-025 the default-floor run failed"; }
+[[ ! -d "$T/gsp-index-test.past02" ]] \
+  || fail "FR-025 a 3h-old unowned dir survived the 2-hour default floor:
+$(cat "$C/err")"; ok
+[[ -d "$T/gsp-index-test.under2" ]] \
+  || fail "FR-025 a 1h-old unowned dir went inside the 2-hour floor"; ok
+
+# the new setting is read, not hard-coded: at 24 the same dir stays
+T="$T6/fr025-set"; C="$T6/c-fr025-set"; mkdir -p "$T" "$C"
+mkdir -p "$T/gsp-index-test.held24"
+touch -d '-3 hours' "$T/gsp-index-test.held24"
+t6q "$T" 10 10
+t6e GSP_CLEAN_TEST_TMP_STALE_HOURS=24 -- "$T" "$C" clean --test-tmp \
+  >"$C/out" 2>"$C/err" \
+  || { cat "$C/err" >&2; fail "FR-025 the raised-floor run failed"; }
+[[ -d "$T/gsp-index-test.held24" ]] \
+  || fail "FR-025 GSP_CLEAN_TEST_TMP_STALE_HOURS=24 did not hold a 3h dir:
+$(cat "$C/err")"; ok
+
+# --- FR-025: GSP_CLEAN_STALE_HOURS no longer reaches this class -------
+# Both directions, because reading the wrong variable fails only one of
+# them: at 720 the old reading would have KEPT a 3h-old unowned dir, and
+# at 0 it would have REMOVED a 1h-old one. Neither happens now.
+T="$T6/fr025-far"; C="$T6/c-fr025-far"; mkdir -p "$T" "$C"
+mkdir -p "$T/gsp-index-test.goes00"
+touch -d '-3 hours' "$T/gsp-index-test.goes00"
+t6q "$T" 10 10
+t6e GSP_CLEAN_STALE_HOURS=720 -- "$T" "$C" clean --test-tmp \
+  >"$C/out" 2>"$C/err" \
+  || { cat "$C/err" >&2; fail "FR-025 the 720h GSP_CLEAN_STALE_HOURS run
+failed"; }
+[[ ! -d "$T/gsp-index-test.goes00" ]] \
+  || fail "FR-025 GSP_CLEAN_STALE_HOURS=720 held a dir past its own floor:
+$(cat "$C/err")"; ok
+T="$T6/fr025-zero"; C="$T6/c-fr025-zero"; mkdir -p "$T" "$C"
+mkdir -p "$T/gsp-index-test.stay00"
+touch -d '-1 hour' "$T/gsp-index-test.stay00"
+t6q "$T" 10 10
+t6e GSP_CLEAN_STALE_HOURS=0 -- "$T" "$C" clean --test-tmp \
+  >"$C/out" 2>"$C/err" \
+  || { cat "$C/err" >&2; fail "FR-025 the 0h GSP_CLEAN_STALE_HOURS run
+failed"; }
+[[ -d "$T/gsp-index-test.stay00" ]] \
+  || fail "FR-025 GSP_CLEAN_STALE_HOURS=0 swept a dir inside its own floor:
+$(cat "$C/err")"; ok
+
+# --- FR-025: every other class still reads GSP_CLEAN_STALE_HOURS ------
+# The amendment moves ONE class's floor and no other's. `--attempts`
+# (ENS-GSP-LADR-001 FR-010) is the cheapest witness - stale AND a dead
+# embedded pid, and no GitHub surface - and it answers to the 48-hour
+# variable in both directions, while the new per-class one leaves it
+# alone even when both are set at once.
+T="$T6/fr025-other"; C="$T6/c-fr025-other"; mkdir -p "$T" "$C"
+A="$C/attempt-impl-20260101-000000-999999-1.log"
+printf 'the failed attempt\n' > "$A"; touch -d '-3 hours' "$A"
+t6q "$T" 10 10
+t6e GSP_CLEAN_STALE_HOURS=1 -- "$T" "$C" clean --attempts \
+  >"$C/out" 2>"$C/err" \
+  || { cat "$C/err" >&2; fail "FR-025 clean --attempts at 1h failed"; }
+[[ ! -e "$A" ]] \
+  || fail "FR-025 --attempts stopped reading GSP_CLEAN_STALE_HOURS:
+$(cat "$C/err")"; ok
+printf 'the failed attempt\n' > "$A"; touch -d '-3 hours' "$A"
+t6q "$T" 10 10
+t6e GSP_CLEAN_STALE_HOURS=720 GSP_CLEAN_TEST_TMP_STALE_HOURS=1 -- \
+  "$T" "$C" clean --attempts >"$C/out" 2>"$C/err" \
+  || { cat "$C/err" >&2; fail "FR-025 clean --attempts at 720h failed"; }
+[[ -e "$A" ]] \
+  || fail "FR-025 --attempts ignored a raised GSP_CLEAN_STALE_HOURS, or the
+test-tmp setting reached it: $(cat "$C/err")"; ok
+
 # --- FR-026: the sweep runs with no --test-tmp passed -----------------
 # Bare `gsp clean`, then the PR-numbered form, each with headroom to
 # spare: the old unowned dir goes and the new one stays, and the
@@ -1394,7 +1488,7 @@ grep -q 'rm -rf "[$]tmp" "[$]tmp[.]pid"' "$repo/tests/run" \
 for t6form in bare numbered; do
   T="$T6/fr026-$t6form"; C="$T6/c-fr026-$t6form"; mkdir -p "$T" "$C"
   mkdir -p "$T/gsp-index-test.old$t6form" "$T/gsp-index-test.new$t6form"
-  touch -d '-72 hours' "$T/gsp-index-test.old$t6form"
+  touch -d '-3 hours' "$T/gsp-index-test.old$t6form"
   t6args=(clean); [[ $t6form == bare ]] || t6args=(clean 41)
   t6q "$T" 10 10
   t6 "$T" "$C" "${t6args[@]}" >"$C/out" 2>"$C/err" \
@@ -1454,7 +1548,7 @@ ok
 # unowned dir is named with `would remove` and is still there after.
 T="$T6/fr026-dry"; C="$T6/c-fr026-dry"; mkdir -p "$T" "$C"
 mkdir -p "$T/gsp-index-test.drydry"
-touch -d '-72 hours' "$T/gsp-index-test.drydry"
+touch -d '-3 hours' "$T/gsp-index-test.drydry"
 touch "$C/review-pr5.lock"
 t6q "$T" 10 10
 t6 "$T" "$C" clean --locks --dry-run >"$C/out" 2>"$C/err" \
@@ -1476,7 +1570,7 @@ sleep 300 & t6l2=$!
 mkdir -p "$T/gsp-index-test.live01" "$T/gsp-index-test.live02"
 printf '%s\n' "$t6l1" > "$T/gsp-index-test.live01.pid"
 printf '%s\n' "$t6l2" > "$T/gsp-index-test.live02.pid"
-touch -d '-72 hours' "$T/gsp-index-test.live01" "$T/gsp-index-test.live02"
+touch -d '-3 hours' "$T/gsp-index-test.live01" "$T/gsp-index-test.live02"
 t6q "$T" 10 95            # 5% of inodes free, before the sweep and after
 t6rc=0
 t6 "$T" "$C" clean --test-tmp >"$C/out" 2>"$C/err" || t6rc=$?
@@ -1502,7 +1596,7 @@ T="$T6/fr027b"; C="$T6/c-fr027b"; mkdir -p "$T" "$C"
 sleep 300 & t6l3=$!
 mkdir -p "$T/gsp-index-test.live03" "$T/gsp-index-test.goes00"
 printf '%s\n' "$t6l3" > "$T/gsp-index-test.live03.pid"
-touch -d '-72 hours' "$T/gsp-index-test.live03" "$T/gsp-index-test.goes00"
+touch -d '-3 hours' "$T/gsp-index-test.live03" "$T/gsp-index-test.goes00"
 t6q "$T" 10 95 5          # 5% free before the sweep, 95% after
 t6 "$T" "$C" clean --test-tmp >"$C/out" 2>"$C/err" \
   || { kill "$t6l3" 2>/dev/null; cat "$C/err" >&2
@@ -1525,7 +1619,7 @@ if [[ $(id -u) -ne 0 ]]; then
   T="$T6/fr028"; C="$T6/c-fr028"; mkdir -p "$T" "$C"
   mkdir -p "$T/gsp-index-test.stuck0"
   : > "$T/gsp-index-test.stuck0/held"
-  touch -d '-72 hours' "$T/gsp-index-test.stuck0"
+  touch -d '-3 hours' "$T/gsp-index-test.stuck0"
   chmod 500 "$T/gsp-index-test.stuck0"
   t6q "$T" 10 10
   t6 "$T" "$C" clean --test-tmp >"$C/out" 2>"$C/1.err" \
@@ -1557,7 +1651,7 @@ $(cat "$C/clean-stuck.list")"; ok
   T="$T6/fr028b"; C="$T6/c-fr028b"; mkdir -p "$T" "$C"
   mkdir -p "$T/gsp-index-test.stuck1"
   : > "$T/gsp-index-test.stuck1/held"
-  touch -d '-72 hours' "$T/gsp-index-test.stuck1"
+  touch -d '-3 hours' "$T/gsp-index-test.stuck1"
   chmod 500 "$T/gsp-index-test.stuck1"
   : > "$C/all.err"
   for t6n in 1 2 3; do

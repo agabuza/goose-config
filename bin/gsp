@@ -353,8 +353,10 @@ declare -A SUBCMD_USAGE=(
      The class flags never combine with a PR number.
      ENS-GSP-PROV-001 FR-026: --test-tmp (the gate suite's own
      gsp-index-test.* work dirs under \${TMPDIR:-/tmp}, kept while
-     their .pid sibling names a live process) runs on EVERY form of
-     this command, whether or not the flag is given."
+     their .pid sibling names a live process, and otherwise past
+     GSP_CLEAN_TEST_TMP_STALE_HOURS - default 2, that one class's own
+     floor rather than the 48-hour GSP_CLEAN_STALE_HOURS above) runs
+     on EVERY form of this command, whether or not the flag is given."
   [doctor]="usage: gsp doctor [--fix]
      ENS-GSP-PROV-001 §4.5: a read-only report under five headings -
      zombie worktrees, zombie review clones, zombie lane run
@@ -13900,9 +13902,11 @@ rather than fighting the shell over quotes.
                                 gsp-index-test.* work dirs under
                                 ${TMPDIR:-/tmp} whose .pid sibling names no
                                 live process and which are past
-                                GSP_CLEAN_STALE_HOURS - and it runs on EVERY
-                                gsp clean, flag or no flag (FR-026); a temp
-                                filesystem at or below
+                                GSP_CLEAN_TEST_TMP_STALE_HOURS (default 2,
+                                this class's own floor, not the 48-hour
+                                GSP_CLEAN_STALE_HOURS) - and it runs on
+                                EVERY gsp clean, flag or no flag (FR-026);
+                                a temp filesystem at or below
                                 GSP_CLEAN_TMP_MIN_PCT drops that age floor
                                 for the run and is named on stderr if it is
                                 still short afterwards
@@ -14076,9 +14080,16 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_CLEAN_GATES_HOURS=<n>     age at which `clean --gates-tmp` retires a
                            gate work dir (default 24); one whose .pid names a
                            live process is kept at any age
+     GSP_CLEAN_TEST_TMP_STALE_HOURS=<n>
+                           age at which `clean --test-tmp` retires an
+                           unowned gsp-index-test.* work dir (default 2,
+                           hours). This one class's own floor, NOT FR-011's
+                           48-hour GSP_CLEAN_STALE_HOURS, which keeps its
+                           default and its meaning for every other class
      GSP_CLEAN_TMP_MIN_PCT=<n>     the free-space/free-inode floor for
                            ${TMPDIR:-/tmp} (default 10). At or below it,
-                           `clean --test-tmp` drops GSP_CLEAN_STALE_HOURS for
+                           `clean --test-tmp` drops
+                           GSP_CLEAN_TEST_TMP_STALE_HOURS for
                            that run and removes every unowned
                            gsp-index-test.* dir regardless of age; still
                            short after the sweep, it names each surviving dir

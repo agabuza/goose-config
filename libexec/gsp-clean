@@ -9,7 +9,9 @@ suite work-directory litter that no command ever swept: a lock or state
 is removed when its PR is done (MERGED/CLOSED) or when it is stale AND
 unheld; a run ledger and an attempt log are removed when stale AND their
 embedded pid is dead; a `gsp-index-test.*` work directory is removed
-when its `.pid` sibling names no live process AND it is stale.
+when its `.pid` sibling names no live process AND it is older than
+`GSP_CLEAN_TEST_TMP_STALE_HOURS` (default 2), that one class's own age
+floor rather than the 48-hour `GSP_CLEAN_STALE_HOURS` the rest read.
 Selection and liveness live here (house rule 2) as real data-shaping,
 not string/line plumbing.
 
@@ -257,6 +259,22 @@ def tmp_min_pct() -> int:
     return int(v) if v.isdigit() else 10
 
 
+def test_tmp_hours() -> int:
+    """FR-025's age floor: this one class's own setting, default 2 hours.
+
+    The owner's decision recorded in ENS-GSP-PROV-001 §0/§4.6 (v1.0.9)
+    gives `gsp-index-test.*` `GSP_CLEAN_TEST_TMP_STALE_HOURS` rather
+    than FR-011's `GSP_CLEAN_STALE_HOURS`, which keeps its 48-hour
+    default and its meaning for every other class this module sweeps.
+    A gate run finishes in well under an hour, so no legitimate work
+    directory of this family is ever two hours old, and FR-025's `.pid`
+    check already protects a still-running one at any age - one knob
+    per class, not a pair an operator could apply to the wrong one.
+    """
+    v = os.environ.get("GSP_CLEAN_TEST_TMP_STALE_HOURS", "2")
+    return int(v) if v.isdigit() else 2
+
+
 def tmp_shortage(
     root: str, min_pct: int
 ) -> tuple[bool, int | None, int | None]:
@@ -323,7 +341,7 @@ def remove_tree(path: str) -> bool:
     return not os.path.exists(path)
 
 
-def sweep_test_tmp(root: str, cache: str, hours: int, dry: bool) -> None:
+def sweep_test_tmp(root: str, cache: str, dry: bool) -> None:
     """FR-024..FR-028: the gate suite's own `gsp-index-test.*` work dirs.
 
     Liveness is the first test and age the second, per FR-025: a
@@ -332,11 +350,13 @@ def sweep_test_tmp(root: str, cache: str, hours: int, dry: bool) -> None:
     of twenty minutes and must not be swept out from under itself. An
     unowned directory - no sibling, or a sibling naming a pid `kill -0`
     finds dead - goes only when it is also older than
-    `GSP_CLEAN_STALE_HOURS` (FR-011's own variable, reused rather than
-    minted), unless FR-026's headroom read says the temp filesystem is
-    at or below `GSP_CLEAN_TMP_MIN_PCT`, in which case the age floor is
-    dropped for this run alone.
+    `GSP_CLEAN_TEST_TMP_STALE_HOURS` (default 2 hours, this class's own
+    setting - see `test_tmp_hours`, and NOT FR-011's
+    `GSP_CLEAN_STALE_HOURS`), unless FR-026's headroom read says the
+    temp filesystem is at or below `GSP_CLEAN_TMP_MIN_PCT`, in which
+    case the age floor is dropped for this run alone.
     """
+    hours = test_tmp_hours()
     min_pct = tmp_min_pct()
     short, _, _ = tmp_shortage(root, min_pct)
     stuck = read_stuck(cache)
@@ -470,7 +490,7 @@ def sweep(cache: str, repo: str, locks: bool, states: bool,
     # FR-026: `clean)` passes this class on every invocation, so it runs
     # first and it runs alone when nothing else was selected.
     if test_tmp:
-        sweep_test_tmp(tmp_root(), cache, hours, dry)
+        sweep_test_tmp(tmp_root(), cache, dry)
 
     if gates_tmp:
         sweep_gates(gates_root or os.path.join(cache, "gates-tmp"), dry)

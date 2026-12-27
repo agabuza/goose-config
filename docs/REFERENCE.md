@@ -2122,8 +2122,15 @@ conditions in a fixed order, liveness first:
    better part of twenty minutes, and must never be swept out from under
    itself. No sibling, or a sibling whose pid is dead, is unowned.
 2. An unowned directory goes when it is also older than
-   `GSP_CLEAN_STALE_HOURS` (default 48) — the same variable `--locks`,
-   `--ledgers` and `--attempts` already use, not a second constant.
+   `GSP_CLEAN_TEST_TMP_STALE_HOURS` (default 2, hours) — **this one class's
+   own setting**, and deliberately not FR-011's `GSP_CLEAN_STALE_HOURS`,
+   which keeps its 48-hour default and its meaning for every other class
+   `gsp clean` sweeps (`--locks`, `--states`, `--ledgers`, `--attempts`).
+   A gate run finishes in well under an hour and condition 1 above already
+   protects a still-running one at any age, so no legitimate
+   `gsp-index-test.*` directory is ever two hours old — one knob per class,
+   not a pair an operator could apply to the wrong one. Setting
+   `GSP_CLEAN_STALE_HOURS` has no effect on this class at all.
 
 The class is scoped to that one pattern. It does not match `g.XXXXXX`
 (`gsp clean --gates-tmp`'s own ground, ENS-GSP-GATES-001) and it does not
@@ -2131,7 +2138,8 @@ match `gsp-freeze-*` (ENS-GSP-FREEZE-001's).
 
 Before sweeping, `gsp clean` reads the temp filesystem's free-space and
 free-inode percentages (`df -P` and `df -i -P`). When **either** is at or
-below `GSP_CLEAN_TMP_MIN_PCT` (default 10), condition 2 is dropped for that
+below `GSP_CLEAN_TMP_MIN_PCT` (default 10), condition 2's
+`GSP_CLEAN_TEST_TMP_STALE_HOURS` floor is dropped for that
 run and every unowned directory goes regardless of age — a run close to
 full frees everything it safely can. Inodes are read as well as blocks
 because a temp filesystem full of small trees runs out of inodes first.
