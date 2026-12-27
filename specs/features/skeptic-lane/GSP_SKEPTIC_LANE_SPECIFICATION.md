@@ -27,7 +27,7 @@ none of the twenty-one gates anything, unlike `-016` (FR-031), `-024`
 (FR-033, FR-043), which do. The
 owner's three binding requirements of 2026-11-25 are quoted where
 they bind (§0.4, §5.13) and are not delegated calls.
-**Version:** 1.3.16
+**Version:** 1.3.17
 **Date:** 2026-12-27
 **Owners:** the repository owner — adoption, and any of the twenty-five
 delegated calls of §0.4 they wish to reverse; no other approver.
@@ -71,7 +71,7 @@ ENS-GSP-PROV-001 (FR-003's two shell-appended PR-body lines and FR-005's
 body grep — the one amendment ask mode owes, ordered as FR-031's third
 follow-up, never edited here);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.3.16
+**History:** see specs/changes/, newest v1.3.17
 
 ## 0. Document control and precedence
 
@@ -1106,9 +1106,10 @@ time, or run any gate command of its own to answer a question about
 the suite; it receives the identical block its own call site already
 holds and passes it unchanged (FR-046). In spec mode there is no such
 block to pass: ENS-GSP-GATES-001 touches `pr-review.yaml` and
-`pr-fix.yaml` only, never `spec-review.yaml`, so a spec-mode run
-carries the recipe's own default string exactly as an unresolved
-code-mode run would (FR-015's text, reused, not restated).
+`pr-fix.yaml` only, never `spec-review.yaml`, so a spec-mode run, an
+ask-mode run and a resume invocation each carry the recipe's own
+default, which states the review round is the evidence and names no
+gate for this role to run (FR-046).
 
 **Denied, by construction:**
 
@@ -1650,6 +1651,10 @@ kinds are added, each a countable fact §9 reads:
 - **It never writes the owner's brief for them.** A `SLIMMER` names an
   alternative; the revised brief is the owner's to write, and it is a
   new ask because the ask id is a digest of it (FR-037).
+- **It never runs the gate.** Not `bash tests/run`, not a gate command
+  of its own, and not the reviewer's mechanical checks — line length,
+  YAML validity, execute bits, the suite. The review round at the same
+  head is the evidence, handed down as `gates` (FR-045, FR-046).
 
 ### 5.13 Ask mode: the Skeptic before any drafting
 
@@ -2412,12 +2417,9 @@ from §5.13's table — if it is.
 reviewer's own work and spending its own wall clock on it (issue
 #364).**
 *Noticed by:* `tests/skeptic`'s recipe-content check (FR-045), and,
-after the fact, the eleven `timeout` rows already in the incident log
-for this rung between 2026-12-17 and 2026-12-26.
-*Mitigation, partial:* the recipe's instructions now say in terms that
-the role does not run `bash tests/run` or any other gate command and
-does not repeat the reviewer's mechanical checks, and FR-046 hands the
-role the head's own gate result — read, not produced — so there is
+after the fact, the incident rows §2.9 counts.
+*Mitigation, partial:* FR-045's instruction and FR-046's handed-down
+gate result leave the role nothing to go looking for, so there is
 nothing left for it to go looking for. There is no code mitigation for
 a model that reads the sentence and runs the suite anyway, the same
 residual every prose instruction in this recipe already carries
@@ -3549,7 +3551,7 @@ passes with the reworded §0.7/§4.14 surfaces in place.
 | ID | Requirement |
 |---|---|
 | **FR-045** | The recipe states it does not run the gate or the suite. |
-| **FR-046** | A `gates` parameter, filled from the existing per-head reader. |
+| **FR-046** | A `gates` parameter, handed down by the arm that invokes it. |
 | **FR-047** | A wall-clock exhaustion reads apart from an invalid envelope. |
 
 **FR-045.** `recipes/skeptic.yaml`'s instructions MUST state, in terms
@@ -3568,63 +3570,69 @@ and stating the role does not run it, that the sentence sits inside or
 immediately beside the existing "WHAT YOU ARE NOT" paragraph, and that
 `recipes/skeptic.yaml`'s `version:` is greater than the one on `main`.
 
-**FR-046.** `recipes/skeptic.yaml` MUST gain an optional `gates`
-parameter, identical in shape and default to the one
-ENS-GSP-GATES-001 FR-015 gave `recipes/pr-review.yaml` — this document
-adds no second `gates` shape of its own. In code mode, the `skeptic)`
-arm MUST call the existing per-head reader ENS-GSP-GATES-001 FR-039
-names rather than build one of its own: it MUST NOT read
-`$CACHE/gates-review-pr<pr>.log` itself, MUST NOT call `gates_ensure`,
-and MUST NOT run any gate command to establish a result for this head
-— it instead receives, from whichever of the seven FR-022 arms invokes
-it, the identical `gates` text that arm's own review or fix round
-already assembled for the same head, passed unchanged, exactly as
-ENS-GSP-GATES-001 FR-031 already extends the same block from the
-review call site to the fix call site. This document therefore adds
-one **consumer** of ENS-GSP-GATES-001's one mechanism, not a second
-path to a head's gate result that would need to be kept in sync with
-it. In spec mode the parameter carries FR-015's own default string
-unchanged, because ENS-GSP-GATES-001 touches no spec-mode recipe
-(§5.3). Its `version:` bump is the same one FR-045 requires.
-*Acceptance:* `tests/skeptic` asserts `recipes/skeptic.yaml` parses as
-YAML and declares a `gates` parameter carrying FR-015's default
-string; that the `skeptic)` arm's assembled parameters, in code mode,
-carry the identical `gates` text the review or fix round at the same
-head already built, with no second read of
-`$CACHE/gates-review-pr<pr>.log` and no second call to `gates_ensure`
-inside the `skeptic)` arm; that a spec-mode invocation's `gates`
-parameter reads FR-015's default string unchanged; and that
-`grep -c 'gates_ensure' bin/gsp` is unchanged by this unit's
-implementing PR — the function gains no new caller.
+**FR-046.** `recipes/skeptic.yaml` MUST gain an optional `gates` parameter,
+identical in shape to the one ENS-GSP-GATES-001 FR-015 gave
+`recipes/pr-review.yaml` — this document adds no second `gates` shape of its
+own — but carrying its own default, `no gate result was supplied; the review
+round at this head is the evidence, and you do not establish one yourself`,
+because FR-015's default ends `establish it yourself` and FR-045 forbids this
+role exactly that. In code mode, the `skeptic)` arm MUST be handed the result
+the one per-head mechanism ENS-GSP-GATES-001 FR-039 names has already
+established, and MUST build, call and re-derive nothing of its own: it MUST NOT
+read `$CACHE/gates-review-pr<pr>.log` itself, MUST NOT call `gates_ensure`, and
+MUST NOT run any gate command to establish a result for this head — it instead
+receives, from whichever of the seven FR-022 arms invokes it, the identical
+`gates` text that arm's own review or fix round already assembled for the same
+head, passed unchanged, exactly as ENS-GSP-GATES-001 FR-031 already extends the
+same block from the review call site to the fix call site. This document
+therefore adds one **consumer** of ENS-GSP-GATES-001's one mechanism, not a
+second path to a head's gate result that would need to be kept in sync with it.
+In spec mode, in ask mode, and on the resume invocation FR-022 prints, the
+parameter carries that default instead (§5.3). The arm passes `gates=` on the
+model call in code mode only; in spec and ask mode it passes the key not at all
+and the recipe's own default supplies the value, so `tests/skeptic`'s exact
+spec-mode argv key list is unchanged by this unit. Its `version:` bump is the
+same one FR-045 requires.
+*Acceptance:* `tests/skeptic` asserts `recipes/skeptic.yaml` parses as YAML and
+declares a `gates` parameter carrying its own default string; that the
+`skeptic)` arm's assembled parameters, in code mode, carry the identical
+`gates` text the review or fix round at the same head already built, with no
+second read of `$CACHE/gates-review-pr<pr>.log` and no second call to
+`gates_ensure` inside the `skeptic)` arm; that a spec-mode invocation's `gates`
+parameter reads that same default string unchanged; and that `grep -c
+'gates_ensure' bin/gsp` is unchanged by this unit's implementing PR — the
+function gains no new caller.
 
-**FR-047.** A run whose last rung attempted — read back by
-`last_attempt_row` (ENS-GSP-CONT-001 FR-021) against the same
-`$pr`/round pair `corr_pr_round` wrote for this call — classified
-`timeout` MUST write the per-head record's `detail` and the
-`skeptic-unavailable` incident row's own detail as a value naming the
-wall clock specifically (for example, "the role's own wall clock
-elapsed before any rung returned an envelope"), distinct from the
-generic "no rung produced a valid envelope" / "every rung spent or
-failed" text this document already uses for every other
-ladder-exhaustion class (`quota`, `context`, `action_limit`,
-`transient`, `auth`, `fail`, `local`) and distinct from the existing
-text for a rung that answered but whose capture held no valid envelope
-("no valid Skeptic envelope in the capture"). This reuses
-`last_attempt_row`'s own existing class vocabulary rather than adding
-a second classifier of this unit's own, and it changes no other part
-of FR-021 or FR-027: the `answered: implicit-unavailable` value, the
-`skeptic-unavailable` incident kind, and every other failure path's
-existing text are unchanged.
-*Acceptance:* `tests/skeptic` asserts, over a fixture whose
-`fallback.log` row for this call's `$pr`/round classifies `timeout`,
-that the written record's `detail` and the incident row's own detail
-both name the wall clock and differ from the text a `fail`-classified
-or `auth`-classified fixture produces; that an invalid-envelope
-fixture (a rung that returned 0 with unparseable output) keeps its
-existing "no valid Skeptic envelope in the capture" text unchanged;
-that the record's `answered` value stays `implicit-unavailable` in
-every case; and that `tests/telemetry`'s prune case covers the
-unchanged `skeptic-unavailable` kind with no new kind added.
+**FR-047.** A run whose last rung attempted — read back by `last_attempt_row`
+(ENS-GSP-CONT-001 FR-021) against the correlation pair `corr_pr_round` wrote
+for this call, read as `$GSP_CORR_PR` and `$GSP_CORR_ROUND` and never as `$pr`,
+which is unbound in ask mode (FR-043) — classified `timeout` MUST write the
+per-head record's `detail` and the `skeptic-unavailable` incident row's own
+detail as a value naming the wall clock specifically (for example, "the role's
+own wall clock elapsed before any rung returned an envelope"), distinct from
+the generic "no rung produced a valid envelope" / "every rung spent or failed"
+text this document already uses for every other ladder-exhaustion class
+`last_attempt_row` can report (`quota`, `context`, `action_limit`, `transient`,
+`auth`, `fail`, `empty`; `local` never reaches this branch and writes no
+record) and distinct from the existing text for a rung that answered but whose
+capture held no valid envelope ("no valid Skeptic envelope in the capture").
+This reuses `last_attempt_row`'s own existing class vocabulary rather than
+adding a second classifier of this unit's own, and it changes no other part of
+FR-021 or FR-027: the `answered: implicit-unavailable` value, the
+`skeptic-unavailable` incident kind, and every other failure path's existing
+text are unchanged.
+*Acceptance:* `tests/skeptic` asserts, over a fixture whose `fallback.log` row
+for this call's `$pr`/round classifies `timeout`, that the written record's
+`detail` and the incident row's own detail both name the wall clock and differ
+from the text a `fail`-classified or `auth`-classified fixture produces; that
+an invalid-envelope fixture (a rung that returned 0 with unparseable output)
+keeps its existing "no valid Skeptic envelope in the capture" text unchanged;
+that the record's `answered` value stays `implicit-unavailable` in every case;
+that an ask-mode fixture whose last rung classifies `timeout` writes its own
+`skeptic-unavailable` row naming the wall clock and exits non-zero with no
+record and no unbound-variable stop (FR-043); and that `tests/telemetry`'s
+prune case covers the unchanged `skeptic-unavailable` kind with no new kind
+added.
 
 ## 9. Success metric
 
@@ -3800,12 +3808,12 @@ quantities and their sources; proposing a row is a later unit (§4).
     reviewer's mechanical checks, with its own `version:` bumped
     (FR-045).
 28. `recipes/skeptic.yaml` declares a `gates` parameter in FR-015's own
-    shape, the `skeptic)` arm's code-mode call passes the identical
-    `gates` text its own call site's review or fix round already built
-    for that head with no second read of
+    shape but with its own default, the `skeptic)` arm's code-mode
+    call passes the identical `gates` text its own call site's review
+    or fix round already built for that head with no second read of
     `$CACHE/gates-review-pr<pr>.log` and no second call to
-    `gates_ensure`, and a spec-mode call carries FR-015's default
-    string unchanged (FR-046).
+    `gates_ensure`, and a spec-mode, ask-mode or resume-invocation
+    call carries that own default string unchanged (FR-046).
 29. A fixture whose last rung attempted classified `timeout` writes a
     per-head record and a `skeptic-unavailable` incident row naming
     the wall clock, distinguishable from both a `fail`/`auth`-classed
