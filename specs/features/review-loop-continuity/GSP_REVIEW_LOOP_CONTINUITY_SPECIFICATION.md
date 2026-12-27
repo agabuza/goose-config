@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.30
+**Version:** 1.0.31
 
 ## 0. Decisions
 
@@ -431,9 +431,10 @@ file under `agabuza/ensans-storefront` is touched (H-06).
 Also in scope, added by v1.0.29 (§4.9): a delayed, bounded,
 growing-interval re-run of a round that would otherwise resolve NOT_RUN
 (FR-020, FR-024) on the `timeout` or `transient` class alone, hooked at
-the three call sites FR-024 already unifies onto one disposition
-(bin/gsp:9856-9858, 9899-9901, 10514-10516) immediately before the
-exit FR-025's code 5 would otherwise take; three new
+the two call sites where classify_out's own class is ever the live
+value round_not_run receives (bin/gsp:9827-9829, 10514-10516) —
+review)'s own ladder-exhaustion call and fix)'s — immediately before
+the exit FR-025's code 5 would otherwise take; three new
 `GSP_NOTRUN_DELAY_*` variables in the `gsp --help` env block, alongside
 `GSP_NOTRUN_RETRIES` (§4.6). `loop`, `specloop` and `build` gain no
 call of their own — they drive `review`/`fix`, which gate themselves,
@@ -1797,7 +1798,7 @@ otherwise write. A fifth fixture asserts a `transient`-classed
 exhaustion (the `connection closed` phrase) takes the delayed path
 identically to a `timeout`-classed one.
 
-**FR-038.** Each delayed re-run FR-035 makes writes exactly one
+**FR-038.** Each delayed re-run FR-035 writes exactly one
 `incidents.log` row, through the existing `incident()` helper
 (bin/gsp:402) — no new log file and no new row shape, joining
 `refusal` (FR-019) and `round-cap` (FR-015) as a kind this same
@@ -2184,4 +2185,4 @@ This specification is satisfied when:
     NOT_RUN and exits code 5 rather than taking a truncated wait
     (FR-039).
 
-**History:** see specs/changes/, newest v1.0.30
+**History:** see specs/changes/, newest v1.0.31
