@@ -708,7 +708,8 @@ grep -q 'gates_blk=$(gates_block "$pr")' "$repo/bin/gsp" \
 # --- FR-017: --help documents every variable and the flag -------------
 h=$(gg "$G/c-fr017" "$G/t-fr017" --help 2>&1) || true
 for v in GSP_GATES GSP_GATES_TMP GSP_GATE_TIMEOUT GSP_GATES_ENV \
-         GSP_CLEAN_GATES_HOURS GSP_GATES_SKIP_SWEEP --gates-tmp; do
+         GSP_CLEAN_GATES_HOURS GSP_GATES_SKIP_SWEEP GSP_CI_GATE_WAIT \
+         GSP_CI_GATE_POLL --gates-tmp; do
   grep -q -- "$v" <<<"$h" || fail "FR-017 --help never names $v"
 done
 ok
@@ -1159,8 +1160,412 @@ grep -qx 'result: fail' \
   <<<"$(GSP_REPO=agabuza/goose-config GH_HEAD=$SHA2 blk "$G/c-fr016b" 7)" \
   || fail "FR-033 a gate that ran red stopped reading fail"; ok
 
+# --- §4.11: the review round reads CI before the local gate -----------
+# The same head is gated twice today - once here and again by the
+# Actions workflow §4.9 added - and the second run spends 16 minutes of
+# the owner's wall clock re-deriving a fact the first already published
+# (issue #375). Every case below is offline: the one `gh pr view` read
+# FR-034 makes is stubbed, the poll interval is shortened so a pending
+# rollup resolves in milliseconds, and the "local gate" is an `echo`
+# that counts itself.
+CIB="$G/cibin"; mkdir -p "$CIB"
+# The stub records every `pr view` call, so a case can assert how many
+# were made. GH_SEQ names a directory of numbered documents for
+# FR-036's polling case - `<n>.json` for the nth call, `last.json` for
+# every call past the highest - and GH_DOC one document for all the
+# rest. GH_FAIL is FR-038's "the call itself failed".
+cat > "$CIB/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ ${1:-} == pr && ${2:-} == view ]]; then
+  printf '%s\n' "$*" >> "${GH_CALLS:-/dev/null}"
+  if [[ -n ${GH_FAIL:-} ]]; then exit 1; fi
+  if [[ -n ${GH_SEQ:-} ]]; then
+    n=$(wc -l < "${GH_CALLS:-/dev/null}" 2>/dev/null || printf 1)
+    if [[ -r "$GH_SEQ/$n.json" ]]; then cat "$GH_SEQ/$n.json"
+    else cat "$GH_SEQ/last.json"; fi
+    exit 0
+  fi
+  cat "${GH_DOC:-/dev/null}"; exit 0
+fi
+exit 0
+EOF
+chmod +x "$CIB/gh"
+
+# cidoc <file> <headRefOid> <baseRefName> <rollup-json>: one stub
+# document in the shape the real call returns - all three fields
+# together, exactly as FR-034 asks for them in one call, so the head the
+# answer binds to (FR-035), the base it was tested against (FR-038) and
+# the rollup it reduces can never be about different commits.
+cidoc() {
+  python3 -c 'import json, sys
+json.dump({"headRefOid": sys.argv[2], "baseRefName": sys.argv[3],
+           "statusCheckRollup": json.loads(sys.argv[4])},
+          open(sys.argv[1], "w", encoding="utf-8"))' "$@"
+}
+
+# cens <cache> <pr> <src-dir> [role]: one gates_ensure run with the
+# CI-aware `gh` and this repository's own case helper on the path. The
+# role defaults to `review`, which is the only call site §4.11 binds; an
+# EMPTY role is passed as no third argument at all, so the form every
+# FR-030 case above drives is reachable from here too. `ens` itself
+# stays exactly what it was.
+cens() {
+  local cache=$1 pr=$2 src=$3 role=${4-review}
+  mkdir -p "$cache"
+  GSP_CACHE="$cache" GSP_MAIN="$G/src" GSP_REPO="${GSP_REPO:-fixture/repo}" \
+    GSP_CASE_LIB="$repo/libexec/gsp-case" \
+    GOOSE_RECIPE_PATH="$G/recipes" GOOSE_SESSIONS_DB="$G/absent.db" \
+    PATH="$CIB:$PATH" \
+    bash -euo pipefail -c '
+      source "$1"
+      if [[ -n ${4:-} ]]; then gates_ensure "$2" "$3" "$4"
+      else gates_ensure "$2" "$3"; fi' \
+      _ "$GLIB" "$pr" "$src" "$role"
+}
+# ciruns <counter> -> how many local gate processes that case started
+ciruns() { grep -c . "$1" 2>/dev/null || true; }
+
+# --- FR-034: a green CI answer is the round's result, and nothing runs -
+c="$G/c-fr034"; mkdir -p "$c"
+cidoc "$c/doc.json" "$G_HEAD" main \
+  '[{"name":"gate","status":"COMPLETED","conclusion":"SUCCESS"}]'
+: > "$c/gate-runs"; : > "$c/gh-calls"
+GSP_GATES="printf 'r\n' >> $c/gate-runs" GSP_GATES_TMP="$G/t-fr034" \
+  GH_DOC="$c/doc.json" GH_CALLS="$c/gh-calls" GSP_CI_GATE_POLL=0 \
+  cens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+  || fail "FR-034 the CI-answered round failed:
+$(cat "$c-out")"
+[[ $(ciruns "$c/gh-calls") -eq 1 ]] \
+  || fail "FR-034 $(ciruns "$c/gh-calls") gh pr view calls, not exactly 1:
+$(cat "$c/gh-calls")"; ok
+[[ $(ciruns "$c/gate-runs") -eq 0 ]] \
+  || fail "FR-034 a local gate ran for a head CI had already judged:
+$(cat "$c-out")"; ok
+[[ -e "$G/t-fr034" ]] \
+  && fail "FR-034 the CI answer still built a gate work directory"; ok
+_L="$c/gates-review-pr9.log"
+[[ -r $_L ]] || fail "FR-034 the CI answer wrote no log at all"; ok
+grep -qx '### source: ci' "$_L" \
+  || fail "FR-034 the log does not say the result came from CI:
+$(cat "$_L")"; ok
+grep -qx '### result: baseline' "$_L" \
+  || fail "FR-034 a run with zero failing checks is not baseline:
+$(cat "$_L")"; ok
+# ... and FR-021's own header lines are still all there
+grep -qx "### commit: $G_HEAD" "$_L" \
+  || fail "FR-034 the CI log is not this round's head:
+$(grep '^### commit:' "$_L")"; ok
+grep -qx '### repo: fixture/repo' "$_L" \
+  || fail "FR-034 the CI log carries no '### repo:' line"; ok
+grep -q '^### gates: ' "$_L" \
+  || fail "FR-034 the CI log carries no '### gates:' line"; ok
+[[ $(grep -c '^### result: ' "$_L") -eq 1 ]] \
+  || fail "FR-034 the CI log carries more than one result line:
+$(cat "$_L")"; ok
+# ... and the one read asks for the three fields in ONE call
+grep -q 'headRefOid,baseRefName,statusCheckRollup' "$c/gh-calls" \
+  || fail "FR-034 the read does not ask for the three fields at once:
+$(cat "$c/gh-calls")"; ok
+# ... reduced through ENS-GSP-OBS-001's own reducer, not a second copy
+grep -q 'checks_of' "$repo/libexec/gsp-case" \
+  || fail "FR-034 the CI gate does not reuse OBS-001's reducer"; ok
+grep -q 'def checks_of' "$repo/libexec/gsp-case" \
+  && fail "FR-034 the reducer was written a second time in gsp-case"; ok
+# ... and it is its OWN reduction, not a second call to checks_gate:
+#     an empty rollup has to answer differently here than there.
+grep -q 'def ci_gate' "$repo/libexec/gsp-case" \
+  || fail "FR-034 there is no second reduction in libexec/gsp-case"; ok
+# ... and an EARLIER head's failing set does not survive beside this
+#     head's CI log. gates_block pairs `gates-<label>.txt` with whatever
+#     log it finds (FR-016), so a set left from the head before would
+#     print as this head's vitest delta - a measurement of a tree this
+#     round never saw, which FR-021's `### commit:` line exists to make
+#     impossible. Absent, FR-016 says no delta can be read, which is
+#     what a round that measured none has to say.
+c="$G/c-fr034b"; mkdir -p "$c"
+cidoc "$c/doc.json" "$G_HEAD" main \
+  '[{"name":"gate","status":"COMPLETED","conclusion":"SUCCESS"}]'
+printf '× tests/a > stale\n' > "$c/baseline.txt"
+printf '× tests/a > stale\n× tests/b > from the head before\n' \
+  > "$c/gates-review-pr9.txt"
+printf 'bash tests/run\n' > "$c/gatefail-review-pr9.txt"
+: > "$c/gate-runs"; : > "$c/gh-calls"
+GSP_GATES="printf 'r\n' >> $c/gate-runs" GSP_GATES_TMP="$G/t-fr034b" \
+  GH_DOC="$c/doc.json" GH_CALLS="$c/gh-calls" GSP_CI_GATE_POLL=0 \
+  cens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+  || fail "FR-034 the stale-set round failed:
+$(cat "$c-out")"
+[[ -e "$c/gates-review-pr9.txt" ]] \
+  && fail "FR-034 an earlier head's failing set survived the CI log:
+$(cat "$c/gates-review-pr9.txt")"; ok
+[[ -e "$c/gatefail-review-pr9.txt" ]] \
+  && fail "FR-034 an earlier head's gatefail set survived the CI log"; ok
+grep -q 'no baseline cached\|no vitest delta can be read' \
+  <<<"$(GH_HEAD=$G_HEAD blk "$c" 9)" \
+  || fail "FR-034 the block still printed a delta for a tree it never saw:
+$(GH_HEAD=$G_HEAD blk "$c" 9)"; ok
+
+# --- FR-035: the answer binds to the EXACT head, or it is no answer ----
+c="$G/c-fr035"; mkdir -p "$c"
+cidoc "$c/doc.json" "$SHA2" main '[{"conclusion":"SUCCESS"}]'
+: > "$c/gate-runs"; : > "$c/gh-calls"
+GSP_GATES="printf 'r\n' >> $c/gate-runs" GSP_GATES_TMP="$G/t-fr035" \
+  GH_DOC="$c/doc.json" GH_CALLS="$c/gh-calls" GSP_CI_GATE_POLL=0 \
+  cens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+  || fail "FR-035 the moved-head round failed:
+$(cat "$c-out")"
+[[ $(ciruns "$c/gate-runs") -eq 1 ]] \
+  || fail "FR-035 a rollup for another commit did not fall back locally:
+$(cat "$c-out")"; ok
+_L="$c/gates-review-pr9.log"
+grep -qx '### source: ci' "$_L" \
+  && fail "FR-035 a rollup for another commit was read as this head's:
+$(cat "$_L")"; ok
+grep -q '^### ci_result: ' "$_L" \
+  && fail "FR-035 a rollup for another commit was recorded as a result:
+$(cat "$_L")"; ok
+grep -q '^GATE FAILED: ' "$_L" \
+  && fail "FR-035 the stubbed rollup produced a GATE FAILED line:
+$(cat "$_L")"; ok
+
+# --- FR-036: a pending run is waited out, and is never a failure ------
+# (1) two IN_PROGRESS polls, then SUCCESS: no local gate, and the
+#     round's result is the resolved one. The interval is shortened to
+#     0 so the case stays offline and fast, which is what
+#     GSP_CI_GATE_POLL exists for.
+c="$G/c-fr036a"; mkdir -p "$c/seq"
+cidoc "$c/seq/1.json" "$G_HEAD" main '[{"name":"gate","status":"IN_PROGRESS"}]'
+cp "$c/seq/1.json" "$c/seq/2.json"
+cidoc "$c/seq/last.json" "$G_HEAD" main \
+  '[{"name":"gate","status":"COMPLETED","conclusion":"SUCCESS"}]'
+: > "$c/gate-runs"; : > "$c/gh-calls"
+GSP_GATES="printf 'r\n' >> $c/gate-runs" GSP_GATES_TMP="$G/t-fr036a" \
+  GH_SEQ="$c/seq" GH_CALLS="$c/gh-calls" GSP_CI_GATE_POLL=0 \
+  GSP_CI_GATE_WAIT=60 cens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+  || fail "FR-036 the pending-then-green round failed:
+$(cat "$c-out")"
+[[ $(ciruns "$c/gh-calls") -eq 3 ]] \
+  || fail "FR-036 $(ciruns "$c/gh-calls") reads, not the 3 the stub needs:
+$(cat "$c/gh-calls")"; ok
+[[ $(ciruns "$c/gate-runs") -eq 0 ]] \
+  || fail "FR-036 a pending rollup fell back locally inside its budget:
+$(cat "$c-out")"; ok
+grep -qx '### result: baseline' "$c/gates-review-pr9.log" \
+  || fail "FR-036 the round's result is not the resolved one:
+$(cat "$c/gates-review-pr9.log")"; ok
+grep -q '^GATE FAILED: ' "$c/gates-review-pr9.log" \
+  && fail "FR-036 a pending rollup was read as a failure"; ok
+# (2) a rollup that never resolves: the local gate runs once the budget
+#     elapses, and NOT before.
+c="$G/c-fr036b"; mkdir -p "$c/seq"
+cidoc "$c/seq/last.json" "$G_HEAD" main '[{"name":"gate","status":"QUEUED"}]'
+: > "$c/gate-runs"; : > "$c/gh-calls"
+_t0=$SECONDS
+GSP_GATES="printf 'r\n' >> $c/gate-runs" GSP_GATES_TMP="$G/t-fr036b" \
+  GH_SEQ="$c/seq" GH_CALLS="$c/gh-calls" GSP_CI_GATE_POLL=1 \
+  GSP_CI_GATE_WAIT=2 cens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+  || fail "FR-036 the never-resolving round failed:
+$(cat "$c-out")"
+_el=$(( SECONDS - _t0 ))
+[[ $(ciruns "$c/gate-runs") -eq 1 ]] \
+  || fail "FR-036 an exhausted budget did not run the local gate:
+$(cat "$c-out")"; ok
+(( _el >= 2 )) \
+  || fail "FR-036 the local gate ran after ${_el}s, inside the 2s budget:
+$(cat "$c-out")"; ok
+[[ $(ciruns "$c/gh-calls") -ge 2 ]] \
+  || fail "FR-036 the pending rollup was read only once in 2s:
+$(cat "$c/gh-calls")"; ok
+grep -q '^### ci_result: ' "$c/gates-review-pr9.log" \
+  && fail "FR-036 an exhausted budget was recorded as a CI result:
+$(cat "$c/gates-review-pr9.log")"; ok
+unset _t0 _el
+# ... and the budget itself is OD-GSP-GATES-001-007's number, with
+#     GSP_CI_GATE_WAIT winning over it the way GSP_GATE_TIMEOUT wins
+#     over FR-009's table.
+got=$(glib 'printf "%s" "$(ci_gate_wait)"')
+[[ $got == 1800 ]] \
+  || fail "FR-036 the default CI wait is '$got', not 1800"; ok
+got=$(GSP_CI_GATE_WAIT=42 glib 'printf "%s" "$(ci_gate_wait)"')
+[[ $got == 42 ]] \
+  || fail "FR-036 GSP_CI_GATE_WAIT lost to the default: '$got'"; ok
+got=$(GSP_REPO=agabuza/goose-config glib 'printf "%s" "$(ci_gate_wait)"')
+[[ $got == 1800 ]] \
+  || fail "FR-036 this repository's own CI wait is '$got', not 1800"; ok
+rc=0; out=$(GSP_CI_GATE_WAIT=30m glib 'ci_gate_wait' 2>&1) || rc=$?
+[[ $rc -ne 0 ]] || fail "FR-036 a non-integer CI wait was accepted"; ok
+grep -q 'GSP_CI_GATE_WAIT' <<<"$out" \
+  || fail "FR-036 the refusal does not name GSP_CI_GATE_WAIT:
+$out"; ok
+
+# --- FR-037: a finished RED run is confirmed locally before it fails ---
+# The owner's own condition, and no budget or retry count weakens it: a
+# red CI run may be transient or have a cause outside the code - #367 is
+# the recorded instance - so one local run confirms it, and the local
+# run's own result governs `### result:`, never CI's.
+#
+# Both cases below cache an EMPTY baseline, so a local gate that exits 0
+# reads `baseline` through FR-018's own arithmetic rather than the
+# no-baseline `fail` FR-019 records; the point of the case is which of
+# the two results the line carries, not what an absent baseline means.
+for _case in 'pass|0|baseline' 'fail|1|fail'; do
+  _w=${_case%%|*}; _rest=${_case#*|}; _rc=${_rest%%|*}; _res=${_rest#*|}
+  c="$G/c-fr037-$_w"; mkdir -p "$c"
+  : > "$c/baseline.txt"; : > "$c/gatefail-baseline.txt"
+  cidoc "$c/doc.json" "$G_HEAD" main \
+    '[{"name":"gate","status":"COMPLETED","conclusion":"FAILURE"}]'
+  : > "$c/gate-runs"; : > "$c/gh-calls"
+  GSP_GATES="printf 'r\n' >> $c/gate-runs && exit $_rc" \
+    GSP_GATES_TMP="$G/t-fr037-$_w" GH_DOC="$c/doc.json" \
+    GH_CALLS="$c/gh-calls" GSP_CI_GATE_POLL=0 \
+    cens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+    || fail "FR-037 the red-CI round ($_w) failed:
+$(cat "$c-out")"
+  _L="$c/gates-review-pr9.log"
+  [[ $(ciruns "$c/gate-runs") -eq 1 ]] \
+    || fail "FR-037 a red CI run was not confirmed by one local run ($_w):
+$(cat "$c-out")"
+  [[ $(grep -c '^### ci_result: fail (FAILURE: 1)$' "$_L") -eq 1 ]] \
+    || fail "FR-037 the log does not carry CI's own conclusion once ($_w):
+$(cat "$_L")"
+  [[ $(grep -c "^### result: $_res\$" "$_L") -eq 1 ]] \
+    || fail "FR-037 '### result:' is not the local run's own ($_w):
+$(cat "$_L")"
+  grep -qx '### source: ci' "$_L" \
+    && fail "FR-037 a confirmed red run was recorded as a CI-sourced log"
+done; unset _case _w _rest _rc _res; ok
+# ... and the two lines are both present at once, which is the whole
+#     point: the log says what CI found AND what the round relied on.
+_L="$G/c-fr037-pass/gates-review-pr9.log"
+grep -q '^### ci_result: ' "$_L" && grep -q '^### result: ' "$_L" \
+  || fail "FR-037 the log carries only one of the two lines:
+$(cat "$_L")"; ok
+
+# --- FR-038: every no-answer case runs the local gate, and none is a
+#     failure of the head -----------------------------------------------
+# One row per case: <name>|<headRefOid>|<baseRefName>|<rollup>|<gh-fail>.
+# The moved-head row is FR-035's own case, asserted here again as one of
+# the four this requirement enumerates.
+while IFS='|' read -r _n _oid _base _roll _gf; do
+  [[ -n $_n ]] || continue
+  c="$G/c-fr038-$_n"; mkdir -p "$c"
+  cidoc "$c/doc.json" "${_oid/HEAD/$G_HEAD}" "$_base" "$_roll"
+  : > "$c/gate-runs"; : > "$c/gh-calls"
+  GSP_GATES="printf 'r\n' >> $c/gate-runs" GSP_GATES_TMP="$G/t-fr038-$_n" \
+    GH_DOC="$c/doc.json" GH_CALLS="$c/gh-calls" GH_FAIL="$_gf" \
+    GSP_CI_GATE_POLL=0 cens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+    || fail "FR-038 the $_n round failed:
+$(cat "$c-out")"
+  [[ $(ciruns "$c/gate-runs") -eq 1 ]] \
+    || fail "FR-038 the $_n case did not run the local gate:
+$(cat "$c-out")"
+  _L="$c/gates-review-pr9.log"
+  grep -qx '### source: ci' "$_L" \
+    && fail "FR-038 the $_n case took a CI answer it does not have:
+$(cat "$_L")"
+  grep -q '^### ci_result: ' "$_L" \
+    && fail "FR-038 the $_n case recorded a CI verdict:
+$(cat "$_L")"
+  grep -q '^GATE FAILED: ' "$_L" \
+    && fail "FR-038 the $_n case read a no-answer as a failing gate:
+$(cat "$_L")"
+done <<EOF
+empty|HEAD|main|[]|
+ghfail|HEAD|main|[{"conclusion":"SUCCESS"}]|1
+moved|$SHA2|main|[{"conclusion":"SUCCESS"}]|
+stacked|HEAD|dev|[{"conclusion":"SUCCESS"}]|
+EOF
+unset _n _oid _base _roll _gf; ok
+# ... and the stacked case took that path on its BASE alone: its rollup
+#     is all-SUCCESS and would otherwise have been FR-034's own pass.
+grep -q 'stacked' "$G/c-fr038-stacked-out" \
+  || fail "FR-038 the stacked PR's own reason is not said out loud:
+$(cat "$G/c-fr038-stacked-out")"; ok
+# ... which is the base check running BEFORE the rollup is read for any
+#     verdict, asserted on the reduction itself.
+python3 - "$repo/libexec/gsp-case" <<'PY' \
+  || fail "FR-038 the base check does not precede the rollup read"
+import io, sys
+src = io.open(sys.argv[1], encoding="utf-8").read()
+body = src.split("def ci_gate(")[1].split("\ndef ")[0]
+assert body.index('row.get("baseRefName")') \
+    < body.index('row.get("statusCheckRollup")')
+PY
+ok
+
+# --- FR-039: whatever the round established is on disk for the Skeptic -
+# The one fact a companion change to ENS-GSP-SKEPTIC-001's own recipe
+# would read: the log exists for this PR, and carries a readable
+# `### result:` line, whichever of FR-034 to FR-038 produced it.
+for _c in "$G/c-fr034" "$G/c-fr035" "$G/c-fr037-fail" "$G/c-fr038-empty"; do
+  _L="$_c/gates-review-pr9.log"
+  [[ -r $_L ]] || fail "FR-039 $_c left no log for the round that ran"
+  _r=$(sed -n 's/^### result: //p' "$_L" | head -1)
+  [[ -n $_r ]] || fail "FR-039 $_c's log carries no readable result line:
+$(cat "$_L")"
+done; unset _c _r; ok
+# ... and this document changes neither recipes/skeptic.yaml nor the
+#     dispatch arm that reads it, so no case here reaches that lane:
+#     the recipe is byte-identical to main's, and the fixture recipe
+#     directory holds only the two recipes a gate run itself reaches.
+if git -C "$repo" cat-file -e main:recipes/skeptic.yaml 2>/dev/null; then
+  git -C "$repo" show main:recipes/skeptic.yaml 2>/dev/null \
+    | cmp -s - "$repo/recipes/skeptic.yaml" \
+    || fail "FR-039 this unit changed recipes/skeptic.yaml"
+fi; ok
+[[ $(ls "$G/recipes" | wc -l) -eq 2 ]] \
+  || fail "FR-039 the fixture recipe set grew: $(ls "$G/recipes")"; ok
+
+# --- FR-040: GSP_FORCE=1 spends the local gate for one round ----------
+# The one convention this corpus already has for spending an
+# already-judged result again, given its own meaning here. Against the
+# SAME all-SUCCESS stub FR-034 accepted, so the variable is the only
+# thing that differs between the two rounds.
+c="$G/c-fr040"; mkdir -p "$c"
+cidoc "$c/doc.json" "$G_HEAD" main \
+  '[{"name":"gate","status":"COMPLETED","conclusion":"SUCCESS"}]'
+: > "$c/gate-runs"; : > "$c/gh-calls"
+GSP_FORCE=1 GSP_GATES="printf 'r\n' >> $c/gate-runs" \
+  GSP_GATES_TMP="$G/t-fr040" GH_DOC="$c/doc.json" \
+  GH_CALLS="$c/gh-calls" GSP_CI_GATE_POLL=0 \
+  cens "$c" 9 "$G/src" >"$c-out" 2>&1 \
+  || fail "FR-040 the forced round failed:
+$(cat "$c-out")"
+[[ $(ciruns "$c/gate-runs") -eq 1 ]] \
+  || fail "FR-040 GSP_FORCE=1 did not run the local gate once:
+$(cat "$c-out")"; ok
+[[ $(ciruns "$c/gh-calls") -eq 0 ]] \
+  || fail "FR-040 GSP_FORCE=1 still read CI:
+$(cat "$c/gh-calls")"; ok
+# ... and the same stub, with the variable unset, runs it ZERO times -
+#     FR-034's case, re-read here as the control for this one.
+[[ $(ciruns "$G/c-fr034/gate-runs") -eq 0 ]] \
+  || fail "FR-040 the unforced control ran the local gate"; ok
+# ... and it has no effect on the FIX call site's own unconditional
+#     local run, which runs exactly once either way (FR-030, FR-031).
+for _f in 0 1; do
+  for _r in fix ''; do
+    c="$G/c-fr040-fix$_f${_r:-none}"; mkdir -p "$c"
+    : > "$c/gate-runs"; : > "$c/gh-calls"
+    GSP_FORCE=$_f GSP_GATES="printf 'r\n' >> $c/gate-runs" \
+      GSP_GATES_TMP="$G/t-fr040-fix$_f${_r:-none}" \
+      GH_DOC="$G/c-fr040/doc.json" GH_CALLS="$c/gh-calls" \
+      GSP_CI_GATE_POLL=0 cens "$c" 9 "$G/src" "$_r" >"$c-out" 2>&1 \
+      || fail "FR-040 the fix-site round (GSP_FORCE=$_f, role '$_r') failed:
+$(cat "$c-out")"
+    [[ $(ciruns "$c/gate-runs") -eq 1 ]] \
+      || fail "FR-040 the fix site ran $(ciruns "$c/gate-runs") gates under
+GSP_FORCE=$_f and role '$_r', not exactly 1:
+$(cat "$c-out")"
+    [[ $(ciruns "$c/gh-calls") -eq 0 ]] \
+      || fail "FR-040 the fix call site read CI at all (role '$_r'):
+$(cat "$c/gh-calls")"
+  done
+done; unset _f _r; ok
+unset _L
+
 # --- §7.5: tests/gates is mode 644, like every other suite -----------
 m=$(stat -c '%a' "$repo/tests/gates")
 [[ $m == 644 ]] || fail "§7.5 tests/gates is mode $m, not 644"; ok
 
-unset -f glib gg blk ens instr
+unset -f glib gg blk ens cens cidoc ciruns instr

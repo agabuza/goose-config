@@ -3345,18 +3345,9 @@ done; unset _f; ok
 # not fetched lately - then fails this case over
 # `specs/features/spec-quality/`, a file this PR does not touch.
 #
-# Resolution order: what CI states the base is, then an explicit
-# override, then the closest remote-tracking ancestor of HEAD, which is
-# the tip of whatever branch this one was cut from. Its own branch's
-# ref is skipped, and so is any ref at HEAD: either would make the
-# comparison vacuous rather than wrong. Where none resolves the
-# comparison is against the working tree, which still catches an
-# uncommitted edit - and that is not a hypothetical shallow clone, it
-# is every `pull_request` run of .github/workflows/gate.yml:
-# actions/checkout fetches `--depth=1` into `refs/remotes/pull/N/merge`
-# and checks that out detached, so `origin/$GITHUB_BASE_REF` does not
-# exist, the repository's one remote-tracking ref IS HEAD, and no base
-# can be resolved at all.
+# The resolution order, the merge base it answers with and the
+# exclusion of the branch's own ref are FR-031's. Where none resolves,
+# the comparison is against the working tree.
 #
 # Round 3 F1: that shape used to abort the whole gate. The resolution
 # below was a pipeline whose `while` body ended on
@@ -3371,12 +3362,13 @@ done; unset _f; ok
 #
 # So the resolution is a function now - the fixture cases below drive
 # it over the runner's shape directly, and assert its exit status - and
-# it cannot end on a non-zero: there is no pipeline inside the loop, every
-# skip is an `if` whose untaken branch is a 0, `rev-list` cannot abort
-# the caller, and the one surviving `sort` is read to EOF by `awk`
-# rather than closed early by `head`.
-skbase() {   # skbase <repo> -> the base ref to diff against, or nothing
-  local r=$1 b here ref n cand=""
+# it cannot end on a non-zero: there is no pipeline inside either loop,
+# every skip is an `if` or an `||` whose taken branch is a 0,
+# `merge-base` and `rev-list` cannot abort the caller, and the one
+# surviving `sort` is read to EOF by `awk` rather than closed early by
+# `head`.
+skbase() {   # skbase <repo> -> a rev that IS the base commit, or nothing
+  local r=$1 b here def ref head mb n cand="" seen=" "
   for b in "${GITHUB_BASE_REF:+origin/$GITHUB_BASE_REF}" \
            "${GSP_SKEPTIC_TEST_BASE:-}"; do
     [[ -n $b ]] || continue
@@ -3385,9 +3377,24 @@ skbase() {   # skbase <repo> -> the base ref to diff against, or nothing
     fi
   done
   here=$(git -C "$r" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-  # A detached HEAD - the runner's checkout - reports the literal
-  # "HEAD", which is no branch name and must not be skipped as one.
-  if [[ $here == HEAD ]]; then here=""; fi
+  # A detached HEAD reports the literal "HEAD", which is no branch name;
+  # the hosted gate still names the branch in GITHUB_HEAD_REF, so the
+  # exclusion is read from there rather than dropped (FR-031).
+  if [[ $here == HEAD ]]; then here=${GITHUB_HEAD_REF:-}; fi
+  head=$(git -C "$r" rev-parse HEAD 2>/dev/null || true)
+  # The default branch, under the three names a clone carries it by,
+  # deduplicated: `origin/HEAD`'s target is usually a literal name too.
+  # The merge base with it is printed, not the ref itself (FR-031).
+  for def in "$(git -C "$r" symbolic-ref --quiet --short \
+                  refs/remotes/origin/HEAD 2>/dev/null || true)" \
+             origin/main origin/master; do
+    if [[ -z $def || $seen == *" $def "* ]]; then continue; fi
+    seen+="$def "
+    if [[ -n $here && $def == */$here ]]; then continue; fi
+    mb=$(git -C "$r" merge-base "$def" HEAD 2>/dev/null || true)
+    if [[ -z $mb || $mb == "$head" ]]; then continue; fi
+    printf '%s\n' "$mb"; return 0
+  done
   while read -r ref; do
     [[ -n $ref ]] || continue
     # `<remote>/HEAD` is a symbolic alias, not a branch, and a name
@@ -3447,6 +3454,72 @@ _skgot=$(GITHUB_BASE_REF="" GSP_SKEPTIC_TEST_BASE=origin/c1 skbase "$_SKB")
   || fail "FR-031 GSP_SKEPTIC_TEST_BASE resolved '$_skgot', not origin/c1"
 ok
 unset _SKB _skrc _skgot _skb_c1 _skb_c2 _skb_c3
+# `skadv`: the default branch advanced two commits past the fork point,
+# with the branch's own remote ref one commit behind HEAD - attached,
+# then detached. FR-031 names the merge base as the base in both.
+_SKA="$SK/fix/skadv"; mkdir -p "$_SKA"
+git -C "$_SKA" init -q
+git -C "$_SKA" commit -q --allow-empty -m m1
+_ska_fork=$(git -C "$_SKA" rev-parse HEAD)
+# The default branch's own line, past the fork: a local branch of any
+# name, pointed at by `refs/remotes/origin/main`, because what the
+# resolution reads is the remote-tracking ref (FR-031).
+git -C "$_SKA" checkout -q -b advanced
+git -C "$_SKA" commit -q --allow-empty -m m2
+git -C "$_SKA" commit -q --allow-empty -m m3
+git -C "$_SKA" update-ref refs/remotes/origin/main \
+  "$(git -C "$_SKA" rev-parse HEAD)"
+git -C "$_SKA" checkout -q -b feature "$_ska_fork"
+git -C "$_SKA" commit -q --allow-empty -m f1
+_ska_f1=$(git -C "$_SKA" rev-parse HEAD)
+git -C "$_SKA" update-ref refs/remotes/origin/feature "$_ska_f1"
+git -C "$_SKA" commit -q --allow-empty -m f2
+_ska_head=$(git -C "$_SKA" rev-parse HEAD)
+_skrc=0
+_skgot=$(GITHUB_BASE_REF="" GSP_SKEPTIC_TEST_BASE="" GITHUB_HEAD_REF="" \
+  skbase "$_SKA") || _skrc=$?
+[[ $_skrc -eq 0 ]] \
+  || fail "FR-031 base resolution exited $_skrc where the default
+branch has advanced past the merge base"; ok
+[[ -n $_skgot ]] \
+  || fail "FR-031 base resolution found no base where the default
+branch has advanced past the merge base - it is still the merge base"
+_skrev=$(git -C "$_SKA" rev-parse "$_skgot")
+[[ $_skrev == "$_ska_fork" ]] \
+  || fail "FR-031 base resolution chose '$_skgot' ($_skrev), not this
+branch's merge base with the advanced default branch $_ska_fork"; ok
+[[ $_skrev != "$_ska_f1" ]] \
+  || fail "FR-031 base resolution chose the branch's own remote-tracking
+ref on an attached HEAD"; ok
+# Detached, with the branch's name only where the hosted gate puts it.
+git -C "$_SKA" checkout -q --detach "$_ska_head"
+_skrc=0
+_skgot=$(GITHUB_BASE_REF="" GSP_SKEPTIC_TEST_BASE="" \
+  GITHUB_HEAD_REF=feature skbase "$_SKA") || _skrc=$?
+[[ $_skrc -eq 0 ]] \
+  || fail "FR-031 base resolution exited $_skrc on a detached HEAD
+whose default branch has advanced"; ok
+[[ -n $_skgot ]] \
+  || fail "FR-031 base resolution found no base on a detached HEAD
+whose default branch has advanced"
+_skrev=$(git -C "$_SKA" rev-parse "$_skgot")
+[[ $_skrev == "$_ska_fork" ]] \
+  || fail "FR-031 base resolution chose '$_skgot' ($_skrev) on a
+detached HEAD, not the merge base $_ska_fork"; ok
+[[ $_skrev != "$_ska_f1" ]] \
+  || fail "FR-031 base resolution chose the branch's own remote-tracking
+ref on a detached HEAD"; ok
+# With no default branch at all the search falls to the closest fork
+# point, where the branch's own ref is the closest there is - and is
+# still not the base, detached (FR-031).
+git -C "$_SKA" update-ref refs/remotes/origin/other "$_ska_fork"
+git -C "$_SKA" update-ref -d refs/remotes/origin/main
+_skgot=$(GITHUB_BASE_REF="" GSP_SKEPTIC_TEST_BASE="" \
+  GITHUB_HEAD_REF=feature skbase "$_SKA")
+[[ $_skgot == origin/other ]] \
+  || fail "FR-031 base resolution chose '$_skgot' on a detached HEAD
+with no default branch; origin/feature is this branch's own ref"; ok
+unset _SKA _skrc _skgot _skrev _ska_fork _ska_f1 _ska_head
 SKBASE=$(skbase "$repo")
 # FR-031 asserts this of "the Skeptic's own implementing PR" - the one
 # that adds the lane - so the diff half is asked only where this branch

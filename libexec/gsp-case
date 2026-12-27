@@ -48,6 +48,7 @@ Subcommands:
     grant     FR-033's narrow <= 2-round grant at FR-031's stop
     ledger    FR-032's deferred lines for the READY comment
     checks-gate  FR-034's one gate on a clean READY, for a given head
+    ci-gate   ENS-GSP-GATES-001 FR-034's CI answer for a given head
 """
 from __future__ import annotations
 
@@ -505,6 +506,101 @@ def checks_gate(pr: int, head: str, repo: str) -> tuple[str, str]:
         if isinstance(check, dict) and not check.get("conclusion"):
             return (GATE_PENDING, "")
     return (GATE_CLEAR, "")
+
+
+# ENS-GSP-GATES-001 FR-034's own six outcomes. A SECOND, independent
+# reduction over the same shared `checks_of` counts, never a second call
+# to `checks_gate` above: that function folds an empty or absent rollup
+# in with "every check concluded and passed", which is right for gating
+# a READY declaration and wrong here, where an empty rollup means no CI
+# ran for this head at all and the review round must fall back to its
+# own local gate (FR-038). `pending` orders BEFORE a failing conclusion
+# here for the same reason, and `checks_gate` orders it after: a round
+# that still has checks running has no finished red run to confirm
+# (FR-036, FR-037).
+CI_PASS = "pass"
+CI_PENDING = "pending"
+CI_FAIL = "fail"
+CI_NONE = "none"
+CI_STACKED = "stacked"
+CI_UNKNOWN = "unknown"
+# FR-038's fourth no-answer case. CI tests the branch merged with ITS
+# OWN base, so a green result on a stacked pull request says nothing
+# about whether the branch merges cleanly against the default branch,
+# which is what every other case here is answering. `main` is the
+# default branch for every repository ENS-GSP-GATES-001 FR-003's table
+# governs, so the comparison is against one name and not a lookup.
+CI_BASE_BRANCH = "main"
+
+
+def ci_gate(pr: int, head: str, repo: str) -> tuple[str, str]:
+    """ENS-GSP-GATES-001 FR-034 to FR-038: what does CI say about `head`?
+
+    Returns `(outcome, detail)`, outcome one of `pass`, `pending`,
+    `fail`, `none`, `stacked` or `unknown`, and detail the text that
+    outcome carries (the failing conclusion and its count for `fail`,
+    the base branch for `stacked`, the reason the read could not be
+    trusted for `unknown`, empty otherwise).
+
+    ONE `gh pr view` call, through the module's one reader, asking for
+    the three fields together - the head the answer binds to (FR-035),
+    the base it was tested against (FR-038) and the rollup itself - so
+    the three can never be about different commits. The caller polls by
+    calling again (FR-036); nothing here sleeps.
+
+    Like `checks_gate`, it derives NO head of its own: the review round
+    hands it the head it captured, and an empty one is `unknown` rather
+    than a read of whatever the PR happens to be at now.
+    """
+    if not head:
+        return (CI_UNKNOWN, "no head was given to read CI for")
+    if not repo:
+        return (CI_UNKNOWN, "no repository was given to read")
+    obs = _observe_module()
+    if obs is None or not hasattr(obs, "checks_of"):
+        return (CI_UNKNOWN, "the rollup reducer (gsp-observe) is unreadable")
+    row = gh_json(repo, pr, "headRefOid,baseRefName,statusCheckRollup")
+    if row is None:
+        return (CI_UNKNOWN, "the CI read for #%d did not answer" % pr)
+    got = str(row.get("headRefOid") or "")
+    if got.lower() != head.lower():
+        return (CI_UNKNOWN,
+                "CI answered for %s, not the round's head %s"
+                % (got[:8] or "no head", head[:8]))
+    # FR-038: the base is read BEFORE the rollup is read for any verdict,
+    # so a stacked pull request with an all-SUCCESS rollup still takes
+    # the local path.
+    base = str(row.get("baseRefName") or "")
+    if base != CI_BASE_BRANCH:
+        return (CI_STACKED, base or "no base")
+    rollup = row.get("statusCheckRollup")
+    # FR-038: empty or absent is "no CI ran for this head", which is the
+    # one answer this reduction has to give differently than
+    # `checks_gate` gives it.
+    if not isinstance(rollup, list) or not rollup:
+        return (CI_NONE, "the rollup for this head is empty")
+    folded = fold_legacy(rollup)
+    counts = obs.checks_of({"statusCheckRollup": folded})
+    if not counts:
+        return (CI_UNKNOWN, "the rollup for this head reduced to nothing")
+    by = counts.get("by_conclusion") or {}
+    # An entry the fold could not place is a shape this reduction cannot
+    # read: not a pass, not a fail, and never "still running" - it is
+    # FR-038's unparseable case and takes the local path.
+    if by.get(obs.UNKNOWN):
+        return (CI_UNKNOWN,
+                "%d rollup entr(ies) this read cannot place"
+                % by[obs.UNKNOWN])
+    # FR-036 before FR-037: a round with anything still running has no
+    # finished red run to confirm, so pending wins over a failing
+    # conclusion sitting beside it.
+    for check in folded:
+        if isinstance(check, dict) and not check.get("conclusion"):
+            return (CI_PENDING, "")
+    for word in GATE_REFUSING:
+        if by.get(word):
+            return (CI_FAIL, "%s: %d" % (word, by[word]))
+    return (CI_PASS, "%d check(s) concluded" % counts.get("total", 0))
 
 
 def has_evidence(reason: str) -> bool:
@@ -1376,6 +1472,20 @@ def cmd_checks_gate(args) -> int:
     return 0
 
 
+def cmd_ci_gate(args) -> int:
+    """ENS-GSP-GATES-001 FR-034: the CI answer for one (pr, head).
+
+    `<outcome> <detail>` on one line, or `<outcome>` alone when the
+    outcome carries none. Always exit 0, exactly as `checks-gate` does:
+    the outcome IS the answer, and a non-zero here would be
+    indistinguishable from the helper failing - which the caller already
+    reads as `unknown` and takes to the local gate.
+    """
+    outcome, detail = ci_gate(args.pr, args.head or "", args.repo or "")
+    print("%s %s" % (outcome, detail) if detail else outcome)
+    return 0
+
+
 def cmd_ledger(args) -> int:
     """FR-032: the deferred lines the READY comment appends.
 
@@ -1488,6 +1598,17 @@ def main(argv: list[str]) -> int:
     cg.add_argument("--head", default="", help="the head the caller captured")
     cg.set_defaults(func=cmd_checks_gate)
 
+    # ENS-GSP-GATES-001 FR-034: the review round's own read of the same
+    # rollup, for a second and independent decision. Same head
+    # discipline as `checks-gate` above: required in substance, with no
+    # default, so an absent one answers `unknown` rather than inventing
+    # a head of its own.
+    cig = sub.add_parser("ci-gate",
+                         help="ENS-GSP-GATES-001 FR-034's CI gate read")
+    cig.add_argument("--repo", default="", help="owner/name for the gh call")
+    cig.add_argument("--head", default="", help="the head the round captured")
+    cig.set_defaults(func=cmd_ci_gate)
+
     fg = sub.add_parser("freeze-get",
                         help="ENS-GSP-FREEZE-001 FR-017's recorded spend")
     fg.set_defaults(func=cmd_freeze_get)
@@ -1506,9 +1627,9 @@ def main(argv: list[str]) -> int:
     # FR-034's `checks-gate` reads the PR's own checks from `gh` and
     # touches no case file, so the PR is required of it and the cache is
     # not - the one other subcommand with a narrower need than the rest.
-    if args.cmd == "checks-gate":
+    if args.cmd in ("checks-gate", "ci-gate"):
         if args.pr is None:
-            ap.error("--pr is required for 'checks-gate'")
+            ap.error("--pr is required for '%s'" % args.cmd)
     elif args.cmd != "refusals" and (args.cache is None or args.pr is None):
         ap.error("--cache and --pr are required for '%s'" % args.cmd)
     return args.func(args)
