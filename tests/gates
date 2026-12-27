@@ -466,7 +466,7 @@ GSP_GATES='echo swept' sweep_run "$ft" 0 "" "$c" "$t" gates "$G/src" sweep \
 [[ -r "$ft/record" ]] \
   || fail "FR-041 the sweep entry point was never called"; ok
 [[ $(grep -c . "$ft/record") -eq 1 ]] \
-  || fail "FR-041 the sweep was called $(grep -c . "$ft/record") times, not once:
+  || fail "FR-041 the sweep ran $(grep -c . "$ft/record") times, not once:
 $(cat "$ft/record")"; ok
 grep -q -- '--test-tmp' "$ft/record" \
   || fail "FR-041 the call does not select the --test-tmp class:

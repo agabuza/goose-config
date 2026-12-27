@@ -7310,7 +7310,7 @@ gates_rm_all() {
 
 # FR-008. The pid file is what `gsp clean --gates-tmp` (FR-013) and the
 # entry prune (FR-014) read to tell a live run's directory from a leak.
-gates_workdir() {   # gates_workdir [sweep] -> a fresh work dir, pid file written
+gates_workdir() {   # gates_workdir [sweep] -> fresh work dir, pid file written
   local root w
   root=$(gates_root)
   gates_check_root "$root"
