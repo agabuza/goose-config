@@ -16,17 +16,20 @@ per-repository default-budget table; `agabuza/goose-config` rises from
 OD-GSP-GATES-001-007 is now answered too, `proposed` on the same
 terms: FR-036's CI-pending wait budget defaults to 1800 s (30 minutes)
 for every repository (§4.11).
-**Version:** 1.0.20
-**Date:** 2026-12-26
+**Version:** 1.0.21
+**Date:** 2026-12-27
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
 approver. OD-GSP-GATES-001-005, -006 and -007 are the owner's own
 calls, each accepted only on this PR's merge (§4.9, §4.3, §4.11).
 **Related specifications:** ENS-GSP-HARD-001 (FR-005/FR-006 wall clocks,
 FR-018/FR-019 gate incidents), ENS-GSP-PROV-001 (FR-010 to FR-013
-`gsp clean`), ENS-GSP-CORPUS-001 (this corpus's layout, FR-008's
-"no CI in this repository" premise, and FR-007's post-merge
-state job, which FR-024's one named exception now enables),
+`gsp clean`, and §4.6 FR-024-FR-028, the gate suite's own
+`gsp-index-test.*` sweep this unit's §4.4 now triggers, from that
+document's own open amendment), ENS-GSP-CORPUS-001 (this corpus's
+layout, FR-008's "no CI in this repository" premise, and FR-007's
+post-merge state job, which FR-024's one named exception now
+enables),
 ENS-GSP-ASBUILT-001 (§0.5, the same premise), ENS-GSP-CONT-001 (whose
 §7.6 case FR-029 guards, and whose FR-034 `checks_gate` §4.11 reuses
 the shared reducer of, not the function itself), ENS-GSP-OBS-001
@@ -168,6 +171,25 @@ round. The Skeptic's own hand-off (FR-039) needs a companion change to
 `recipes/skeptic.yaml` and the `skeptic)` dispatch arm, both
 ENS-GSP-SKEPTIC-001's; it is named at FR-039, not made here.
 
+A tenth change, FR-041 to FR-044 (§4.4), arrived in v1.0.21 from issue
+#369's second half: the same leaked-work-directory incident the ninth
+change's evidence names (§2) also fills `${TMPDIR:-/tmp}` with
+`tests/run`'s own `gsp-index-test.*` directories, measured there at
+92 percent or more of that filesystem's inodes six times in about
+twelve hours, with up to five lanes running gates at once (§2, issue
+#369). ENS-GSP-PROV-001's own open amendment already gives `gsp clean`
+a stated sweep for exactly that pattern (§4.6, FR-024-FR-028), but
+runs it only when an operator runs `gsp clean`; nothing calls it on an
+unattended run. `run_gates` now makes that one call itself, before
+FR-005's own `mktemp -d`, reusing FR-024-FR-028's own liveness rule,
+age floor, low-free-space behaviour and reporting unchanged — this
+document adds the call site, not a second sweep (FR-041). A sweep
+failure is reported and never fails the gate it precedes (FR-042);
+`GSP_GATES_SKIP_SWEEP=1` skips the call for one run (FR-043); and
+`tests/gates` drives it against a fixture `TMPDIR` only, never the
+suite's own real one (FR-044). `baseline`'s own work directory
+(FR-008) is unchanged: this trigger is `run_gates`'s own entry alone.
+
 ### 0.2 Normative language
 
 MUST, MUST NOT, SHOULD and MAY carry their ENS-SDS-001 meanings. Every
@@ -186,6 +208,13 @@ review-round arithmetic —
 and, specifically, not the gate summaries `gsp body` and `gsp ready`
 build (`bin/gsp:11513-11520`, `:12244`), which ENS-GSP-PROV-001 FR-001
 reaches and §5 names as a gap this unit leaves open.
+
+From v1.0.21 it also owns the one call `run_gates` makes into
+ENS-GSP-PROV-001's `--test-tmp` sweep (§4.4, FR-041) — the call site
+and `GSP_GATES_SKIP_SWEEP` alone, not the sweep. The liveness rule,
+age floor, low-free-space behaviour and reporting FR-024-FR-028
+define stay ENS-GSP-PROV-001's; this document cites them and amends
+none of them.
 
 From v1.0.4 it also owns `.github/workflows/gate.yml` and the `tests/ci`
 suite that holds that file to §4.9 — the only two paths §4.9 adds — and
@@ -537,6 +566,13 @@ Read on `main` at `e7e661c` on 2026-12-26, for issue #375:
   48,000 entries each, the tmpfs reaching 92% or more six times in
   about twelve hours, with every lane failing at once at 100% —
   `gh issue view 369`.
+- ENS-GSP-PROV-001's own open amendment (§4.6, FR-024-FR-028) already
+  gives `gsp clean` a stated sweep for `tests/run:77`'s own
+  `gsp-index-test.*` directories, triggered only from inside `gsp
+  clean`'s own invocation; its own non-goals name "a trigger at the
+  start of every gate-running command" as follow-up for this document
+  once its own PR lands (Skeptic ask 7f8f6d9cb14a, point 2) — the
+  second half of issue #369 this version answers.
 - Issue #367 (closed, fixed by v1.0.16 to v1.0.18): the Actions gate
   failed on every open pull request for a reason outside the code — a
   missing merge base the workflow's own fetch introduced — while "the
@@ -591,7 +627,11 @@ gate log's two new optional header lines (`### source:`, `### ci_result:`,
 FR-034, FR-037), and FR-016's own block assembly where it reads one
 (the one added sentence at FR-016) — nothing else in `bin/gsp`, and no
 change to `recipes/pr-review.yaml` beyond what v1.0.4 and v1.0.5
-already scope.
+already scope. From v1.0.21, also: `run_gates`'s own call into
+ENS-GSP-PROV-001's `--test-tmp` sweep entry point (FR-041 to FR-043)
+and `gsp --help`'s one added `GSP_GATES_SKIP_SWEEP` line — nothing
+else in `bin/gsp`, and no change to `libexec/gsp-clean` or to any of
+ENS-GSP-PROV-001 FR-024-FR-028's own rules.
 
 Out of scope: `bin/gsp` outside those arms, every other recipe, the root
 `README.md` (ENS-GSP-CORPUS-001 §0.3 holds it for a later unit), and the
@@ -600,7 +640,10 @@ v1.0.4; it is now §4.9's, bounded to the two files and the one condition
 named above, and to nothing in GitHub's own settings (§0.4).
 `recipes/skeptic.yaml` and the `skeptic)` dispatch arm are out of scope
 from v1.0.19 too: FR-039 names the companion change ENS-GSP-SKEPTIC-001
-needs; this PR and its implementing PR make none of it.
+needs; this PR and its implementing PR make none of it. `baseline`'s
+own work directory (FR-008) and every rule FR-024-FR-028 themselves
+state are out of scope from v1.0.21 too: the first is unchanged by
+the new call site, the second stays ENS-GSP-PROV-001's alone.
 
 ## 4. Requirements
 
@@ -787,6 +830,10 @@ baseline's gate-failure set, asserts `baseline`.
 |---|---|
 | **FR-013** | `gsp clean --gates-tmp` prunes `g.*` older than one day. |
 | **FR-014** | `run_gates` prunes dead siblings before creating its own. |
+| **FR-041** | `run_gates` also triggers the `gsp-index-test.*` sweep. |
+| **FR-042** | A sweep failure is reported; it never fails the gate run. |
+| **FR-043** | `GSP_GATES_SKIP_SWEEP=1` skips the trigger for one run. |
+| **FR-044** | Tests drive the trigger only against a fixture `TMPDIR`. |
 
 **FR-013.** `gsp clean` MUST accept a `--gates-tmp` class flag, combining
 with `--dry-run` and with the other class flags exactly as
@@ -810,6 +857,58 @@ overlap. A failure to remove one MUST NOT abort the run.
 *Acceptance:* `tests/gates` seeds one old dead-pid entry and one old
 live-pid entry, runs a one-gate list, and asserts the first is gone, the
 second is untouched, and the run's own entry is gone when it returns.
+
+**FR-041.** Immediately before FR-005's own `mktemp -d` — after
+FR-014's own prune, in the same sequence — `run_gates` MUST call the
+same sweep ENS-GSP-PROV-001 §4.6 (FR-024-FR-028) defines for
+`gsp clean --test-tmp`: the same `libexec/gsp-clean sweep --test-tmp`
+entry point, the same `.pid`-liveness rule, the same age floor, the
+same low-free-space behaviour that drops it, and the same reporting.
+This requirement adds the call site only; it defines no second sweep,
+no new liveness rule and no new report format, and `run_gates` MUST
+NOT duplicate any of FR-024-FR-028's own logic inline. `baseline`'s
+own work directory (FR-008) is unchanged: this call site is
+`run_gates`'s own entry alone, not every path under this root that
+creates one. A no-op run of the sweep — nothing matched, or every
+match still live or too new — MUST print nothing beyond what
+FR-024-FR-028 already print for that case: a gate run with nothing to
+sweep reports exactly as it does today, not a new line on every
+dispatch.
+*Acceptance:* `tests/gates` stubs the sweep entry point and asserts it
+is called exactly once, before FR-005's `mktemp -d` runs, for a call
+to `run_gates`; a fixture with nothing to sweep asserts the gate's own
+log carries no line beyond what it carries today.
+
+**FR-042.** A non-zero exit from FR-041's call MUST be reported — one
+line, naming the failure — and MUST NOT abort `run_gates`, fail the
+gate it precedes, or prevent FR-005's own `mktemp -d` from proceeding.
+The trigger's own failure is read as the trigger failing, never as
+the gate failing, exactly as FR-014's own prune failure already MUST
+NOT abort the run.
+*Acceptance:* `tests/gates` stubs FR-041's call to exit non-zero and
+asserts `run_gates` still creates its work directory, still runs its
+gate list, and the resulting log carries no `GATE FAILED:` line
+attributable to the sweep, plus the one line naming the failure.
+
+**FR-043.** `GSP_GATES_SKIP_SWEEP=1` MUST make `run_gates` skip
+FR-041's call entirely for that one invocation, with no other effect.
+`gsp clean`'s own unconditional sweep (ENS-GSP-PROV-001 FR-026) is a
+different dispatch arm and is unchanged by this variable. Unset, or
+set to any other value, MUST run the trigger exactly as FR-041 states.
+*Acceptance:* `tests/gates` asserts `GSP_GATES_SKIP_SWEEP=1` against a
+stubbed sweep entry point records zero calls for one `run_gates`
+invocation, and that the same stub, unset, records exactly one call.
+
+**FR-044.** `tests/gates` MUST drive FR-041 to FR-043 with `TMPDIR`
+set to a case-local fixture directory for the duration of the call —
+the same root ENS-GSP-PROV-001 FR-024's own glob reads — and MUST NOT
+let any case in this suite's own run invoke the sweep against the
+real temp directory `tests/run:77`'s own `gsp-index-test.*`
+directories live under.
+*Acceptance:* `tests/gates` asserts, for every FR-041 to FR-043 case,
+that the sweep's own glob root resolves inside that case's fixture
+directory, by stubbing the sweep to record the root it was given and
+asserting it never equals the suite's own inherited `TMPDIR`/`/tmp`.
 
 ### 4.5 The reviewer is told what already ran
 
@@ -892,14 +991,15 @@ states the result is from CI, and nowhere prints a vitest delta.
 
 **FR-017.** `gsp --help`'s env block (`bin/gsp:13030` onwards) MUST
 document `GSP_GATES`, `GSP_GATES_TMP`, `GSP_GATE_TIMEOUT`,
-`GSP_GATES_ENV`, `GSP_CLEAN_GATES_HOURS` and `GSP_CI_GATE_WAIT` with
-their defaults, and the `clean --gates-tmp` flag in the `clean` entry,
-in the form the block already uses for `GSP_GATES_LOG`
-(`bin/gsp:13100`). The root `README.md` is out of scope (§3); that it
-will therefore describe a gate list it no longer governs is a named
-gap, for the later unit ENS-GSP-CORPUS-001 §0.3 reserves.
+`GSP_GATES_ENV`, `GSP_CLEAN_GATES_HOURS`, `GSP_CI_GATE_WAIT` and, from
+v1.0.21, `GSP_GATES_SKIP_SWEEP` (FR-043) with their defaults, and the
+`clean --gates-tmp` flag in the `clean` entry, in the form the block
+already uses for `GSP_GATES_LOG` (`bin/gsp:13100`). The root
+`README.md` is out of scope (§3); that it will therefore describe a
+gate list it no longer governs is a named gap, for the later unit
+ENS-GSP-CORPUS-001 §0.3 reserves.
 *Acceptance:* `tests/gates` asserts `gsp --help` output names each of the
-six variables and `--gates-tmp`.
+seven variables and `--gates-tmp`.
 
 ### 4.7 The three fixtures the problem statement names
 
@@ -1804,4 +1904,4 @@ This specification is satisfied when:
     loosened, skipped or removed by the implementing PR; its body says
     so (§4.12).
 
-**History:** see specs/changes/, newest v1.0.20
+**History:** see specs/changes/, newest v1.0.21
