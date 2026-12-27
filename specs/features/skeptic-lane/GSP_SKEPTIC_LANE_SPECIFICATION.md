@@ -27,7 +27,7 @@ none of the twenty-one gates anything, unlike `-016` (FR-031), `-024`
 (FR-033, FR-043), which do. The
 owner's three binding requirements of 2026-11-25 are quoted where
 they bind (§0.4, §5.13) and are not delegated calls.
-**Version:** 1.3.14
+**Version:** 1.3.15
 **Date:** 2026-12-26
 **Owners:** the repository owner — adoption, and any of the twenty-five
 delegated calls of §0.4 they wish to reverse; no other approver.
@@ -63,7 +63,7 @@ ENS-GSP-PROV-001 (FR-003's two shell-appended PR-body lines and FR-005's
 body grep — the one amendment ask mode owes, ordered as FR-031's third
 follow-up, never edited here);
 ENS-GSP-METRICS-001 (§5.6, where §9's metric's threshold row belongs).
-**History:** see specs/changes/, newest v1.3.14
+**History:** see specs/changes/, newest v1.3.15
 
 ## 0. Document control and precedence
 
@@ -3131,12 +3131,36 @@ A further follow-up is **noted, not owed**: process wording in
 `agabuza/ensans-storefront` naming the Skeptic step, ask mode included.
 That is a specification PR in that repository and MUST NOT be attempted
 from here (H-06).
+
+**What "base-branch state" means, for this acceptance and for every
+other check that reads the same resolution.** The base is this
+branch's **merge base with the default branch** — the commit it was
+cut from — regardless of whether the default branch has gained commits
+since that fork and regardless of whether HEAD is attached to a branch
+or detached; neither fact is grounds to fall back to a different ref,
+and no candidate qualifies merely by being a literal ancestor of HEAD.
+The branch's own remote-tracking ref MUST NOT be chosen as that base,
+attached or detached alike: on a detached HEAD the branch's own name is
+still available where the hosted gate sets it, and MUST be read from
+there and used to apply the same exclusion an attached HEAD gets from
+its own branch name. The two overrides already ordered ahead of this
+resolution — what CI states the base is, then an explicit test override
+— are unchanged and continue to outrank it; nothing here reopens their
+order. This changes **how** the base is found, not **what** is checked
+against it: every existing assertion of this requirement, and of every
+other check that reuses the same resolved base — FR-043's "no new
+`GSP_*` name" check among them — stands unweakened and unremoved; the
+fix is confined to the one shared resolution they both read.
 *Acceptance:* the implementing PR's body names all three amendments,
 states which had merged, and links them. `tests/skeptic` asserts that
 this repository's `specs/features/reviewer-independence/`,
 `specs/features/spec-quality/` and
 `specs/features/provenance-cache-janitor/` are byte-identical to their
-base-branch state in the Skeptic's own implementing PR.
+base-branch state in the Skeptic's own implementing PR — including when
+the default branch has gained commits past the merge base since this
+branch forked, and when the check runs against a detached HEAD — and
+that the branch's own remote-tracking ref is never chosen as that base
+in either case.
 
 **FR-032.** `GSP_SKEPTIC=on|off` is read with `GSP_QUOTA`'s exact
 semantics: `on` by default including when unset or empty; `off`
