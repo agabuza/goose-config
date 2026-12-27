@@ -7357,6 +7357,11 @@ gates_body() {   # gates_body <work> <src> <label>
   # loop ends: a re-run killed inside its own first gate must still
   # count, or a head that times out forever would be retried forever.
   [[ -n $GATE_RETRIED ]] && echo "### retried: 1"
+  # FR-037. CI's own conclusion for this head, beside FR-021's lines and
+  # never in place of them: `### result:` is still the one line FR-016
+  # reads, and it records THIS run's own verdict. The log carries both
+  # so a reader can see which of the two the round relied on.
+  [[ -n $GATE_CI ]] && echo "### ci_result: $GATE_CI"
   if [[ $GATE_ENV == clean ]]; then
     while IFS= read -r e; do
       [[ -n $e ]] && genv+=(-u "$e")
@@ -7382,7 +7387,7 @@ gates_body() {   # gates_body <work> <src> <label>
   return 0
 }
 
-run_gates() {   # run_gates <src> <label> [sha] [keep-git] [retried]
+run_gates() {   # run_gates <src> <label> [sha] [keep-git] [retried] [ci]
   local src="$1" label="$2" keepgit="${4:-}" work log q
   local -a tarx=(--exclude=./node_modules --exclude=./dist)
   [[ -d $src ]] || die "not a directory: $src"
@@ -7409,6 +7414,10 @@ run_gates() {   # run_gates <src> <label> [sha] [keep-git] [retried]
     # by nothing else: a log carrying no `### retried:` line is a head
     # whose re-run has not been spent yet.
     GATE_RETRIED="${5:-}"
+    # FR-037. Set by gates_ensure when a finished RED CI run sent this
+    # local run to confirm it, and by nothing else: a log carrying no
+    # `### ci_result:` line is a run no CI answer preceded.
+    GATE_CI="${6:-}"
     # FR-021. The sha the caller resolved wins ($BASELINE_REF's, for the
     # `baseline` arm, whose extraction is not a work tree at all).
     GATE_COMMIT=${3:-}
@@ -7610,6 +7619,136 @@ gates_block() {   # gates_block <pr> -> the `gates` parameter text
   return 0
 }
 
+# ============================================================================
+# ENS-GSP-GATES-001 §4.11: the review round reads CI before the local gate
+#
+# The same head is gated twice today - once by `run_gates` here (FR-030) and
+# again by the Actions workflow §4.9 added - and the second run is 16 minutes
+# of the owner's wall clock spent re-deriving a fact the first one already
+# published (issue #375). From v1.0.19 the REVIEW call site reads the
+# published one first and runs locally only when CI cannot answer. The FIX
+# call site is untouched: it never reads CI, and its own pre-push gate
+# (recipes/pr-fix.yaml method step 3) stays exactly what it was.
+#
+# Three things this is careful about, each a requirement rather than a taste:
+#   - the answer binds to the EXACT head the round captured (FR-035), so a
+#     push that lands between the capture and the read is no answer at all;
+#   - a pending run is waited out, never read as a failure (FR-036);
+#   - a finished RED run is confirmed by one local run before the round may
+#     read the gate as failed (FR-037) - #367 is the recorded case where CI
+#     was red for a reason outside the code and a full local clone was right.
+
+# FR-036 / OD-GSP-GATES-001-007. How long a review round waits for a pending
+# CI answer before FR-038's local run. 1800 s (30 minutes) for every
+# repository FR-003's table governs: the gate job itself cannot run past
+# `timeout-minutes: 30` (FR-025), so 30 minutes already bounds the run phase
+# of any answer once the job starts, and nothing this corpus has measured
+# says anything about this account's own queueing delay. GSP_CI_GATE_WAIT
+# wins over it, exactly as GSP_GATE_TIMEOUT wins over FR-009's table.
+CI_GATE_WAIT_DEFAULT=1800
+ci_gate_wait() {   # ci_gate_wait -> the budget in seconds
+  local w=${GSP_CI_GATE_WAIT:-$CI_GATE_WAIT_DEFAULT}
+  [[ $w =~ ^[0-9]+$ ]] \
+    || die "GSP_CI_GATE_WAIT must be a non-negative integer (got '$w')"
+  printf '%s' "$w"
+}
+
+# FR-036's floor: no second read inside 30 s. GSP_CI_GATE_POLL exists because
+# §4.11's own acceptance text asks for the interval to be shortened for the
+# offline cases in tests/gates ("with the poll interval shortened for the
+# case to keep it offline and fast"); it is a test seam in the same sense
+# GSP_GATES_PRUNE_MINUTES is, not a second knob on the wait budget, which is
+# GSP_CI_GATE_WAIT's alone. FR-017 documents every variable this unit adds,
+# so --help names it too, said as the seam it is.
+CI_GATE_POLL_DEFAULT=30
+ci_gate_poll() {   # ci_gate_poll -> the seconds between two reads
+  local s=${GSP_CI_GATE_POLL:-$CI_GATE_POLL_DEFAULT}
+  [[ $s =~ ^[0-9]+$ ]] \
+    || die "GSP_CI_GATE_POLL must be a non-negative integer (got '$s')"
+  printf '%s' "$s"
+}
+
+# FR-034. ONE `gh pr view <pr> --json headRefOid,baseRefName,
+# statusCheckRollup` call, reduced through the shared `checks_of`
+# (ENS-GSP-OBS-001) that ENS-GSP-CONT-001 FR-034's `checks_gate` already
+# reuses - the one place that counts a rollup by `conclusion`-or-`status`,
+# read here for a second and independent decision rather than written a
+# second time. Not a call to `checks_gate`: that function folds an empty
+# rollup in with "everything passed", which is right for gating a READY
+# declaration and wrong here, where an empty rollup means no CI ran for
+# this head at all (FR-038).
+#
+# stdout: "<outcome> [detail]", outcome one of pass, pending, fail, none,
+#         stacked or unknown. A helper that could not answer at all is
+#         `unknown`, which is FR-038's case like every other no-answer.
+ci_gate_read() {   # ci_gate_read <pr> <head>
+  local out
+  out=$(gsp_case "$1" ci-gate --repo "$REPO" --head "$2" 2>/dev/null) || out=""
+  [[ -n $out ]] || out="unknown the CI gate helper did not answer"
+  printf '%s\n' "$out"
+}
+
+# FR-036. The read, waited out. `pending` is never this function's answer:
+# it polls the same call, no more often than ci_gate_poll seconds, until
+# every check has concluded or the budget elapses - and an elapsed budget is
+# FR-038's no-answer case, never a failure of the head.
+#
+# stdout: "<outcome> [detail]" with outcome one of pass, fail, none, stacked
+#         or unknown.
+ci_gate_answer() {   # ci_gate_answer <pr> <head>
+  local pr=$1 head=$2 budget poll t0 spent out outcome
+  budget=$(ci_gate_wait)
+  poll=$(ci_gate_poll)
+  t0=$SECONDS
+  while :; do
+    out=$(ci_gate_read "$pr" "$head")
+    outcome=${out%% *}
+    if [[ $outcome != pending ]]; then printf '%s\n' "$out"; return 0; fi
+    spent=$(( SECONDS - t0 ))
+    if (( spent >= budget )); then
+      printf 'unknown CI was still pending after %ss\n' "$budget"
+      return 0
+    fi
+    note "CI is still running for #$pr at ${head:0:12}"
+    note "  - waiting (${spent}s of ${budget}s, GSP_CI_GATE_WAIT)"
+    sleep "$poll"
+  done
+}
+
+# FR-034. The gate log for a head CI already judged, written without
+# running a gate: `### source: ci` in place of the work tree this header
+# otherwise names, beside FR-021's own lines, and `### result: baseline`,
+# which is always true for a run with zero failing checks and is not a
+# third verdict (FR-021). No failing set is written beside it - this round
+# measured none, and an empty `gates-<label>.txt` would read as a vitest
+# delta of zero rather than as "no delta was computed".
+#
+# The `### ci_result:` line is FR-037's own line name, not a second one:
+# the same field that records a confirmed red run records the green one
+# this log was written for, so a reader of either log asks one question to
+# learn what CI said and reads `### result:` for what the round relied on.
+#
+# The two sets `run_gates` writes beside the log are REMOVED, not left:
+# `gates_block` pairs `gates-<label>.txt` with the log it found, so an
+# earlier head's failing set surviving beside this head's log would print
+# as this head's vitest delta - a measurement of a tree this round never
+# saw, which is the one thing FR-021's `### commit:` line exists to make
+# impossible. Absent, FR-016 prints "no vitest delta can be read", which
+# is what a round that measured none has to say.
+gates_log_ci() {   # gates_log_ci <pr> <head> <log> <detail>
+  local pr=$1 head=$2 log=$3 detail=${4:-}
+  rm -f "$CACHE/gates-review-pr$pr.txt" "$CACHE/gatefail-review-pr$pr.txt"
+  { printf '### gsp gates: review-pr%s\n' "$pr"
+    printf '### source: ci\n'
+    printf '### date: %s\n' "$(date -Is)"
+    printf '### gates: %s\n' "$(gate_list_for "$REPO")"
+    printf '### repo: %s\n' "$REPO"
+    printf '### commit: %s\n' "$head"
+    printf '### ci_result: pass%s\n' "${detail:+ ($detail)}"
+    printf '### result: baseline\n'
+  } > "$log"
+}
+
 # FR-030. The gate runs ONCE PER HEAD, and gsp runs it - not the model.
 # FR-016 handed the reviewer a log and a STALE line telling it to
 # establish the gate itself; on this repository that meant `bash
@@ -7618,8 +7757,14 @@ gates_block() {   # gates_block <pr> -> the `gates` parameter text
 # IS the cache: one per PR number, carrying the commit it judged, so a
 # second call against the same head - review then fix, or either
 # repeated - reuses it and runs nothing. No new path, no new record.
-gates_ensure() { # gates_ensure <pr> <src-dir> -> a log fresh for its head
-  local pr=$1 src=$2 lbl glog sha head retried=""
+# §4.11 amends this function for the REVIEW call site alone. `role` names
+# which call site is asking: `review` reads CI for the head first (FR-034 to
+# FR-040), `fix` runs exactly what FR-030 always ran. A caller that names no
+# role gets the fix path - the CI read binds one call site, and a caller
+# that has not said it is that one is not it.
+gates_ensure() { # gates_ensure <pr> <src-dir> [role] -> a log for its head
+  local pr=$1 src=$2 role=${3:-fix} lbl glog sha head retried="" ci=""
+  local ans outcome detail
   lbl="review-pr$pr"
   glog="$CACHE/gates-$lbl.log"
   head=$(git -C "$src" rev-parse HEAD 2>/dev/null) || head=""
@@ -7653,6 +7798,47 @@ gates_ensure() { # gates_ensure <pr> <src-dir> -> a log fresh for its head
       note "the gate timed out at ${head:0:12} and has one re-run left"
     fi
   fi
+  # FR-034 to FR-040. The review call site reads the published result for
+  # this exact head before it falls back to running the gate itself. Every
+  # outcome but `pass` ends up at the local run below; `fail` passes CI's
+  # own conclusion down to it so FR-037's `### ci_result:` line records
+  # which of the two results the round relied on.
+  if [[ $role == review && $head != unknown ]]; then
+    if [[ ${GSP_FORCE:-0} == 1 ]]; then
+      # FR-040. The one convention this corpus already has for spending an
+      # already-judged result again, given its own meaning here: run the
+      # local gate for this round in place of a CI answer this would
+      # otherwise have accepted.
+      note "GSP_FORCE=1 - the local gate runs for this round, not CI"
+    else
+      ans=$(ci_gate_answer "$pr" "$head")
+      outcome=${ans%% *}
+      detail=${ans#* }
+      [[ $detail == "$ans" ]] && detail=""
+      case "$outcome" in
+        pass)
+          # FR-034. Nothing runs locally for this round.
+          note "CI already judged ${head:0:12} green${detail:+ ($detail)}"
+          note "  - no local gate for this round (ENS-GSP-GATES-001 FR-034)"
+          gates_log_ci "$pr" "$head" "$glog" "$detail"
+          note "the CI result for ${head:0:12} is recorded at $glog"
+          return 0 ;;
+        fail)
+          # FR-037. A finished red run is never, on its own, the round's
+          # gate result: the failure may be transient or have a cause
+          # outside the code (#367), so one local run confirms it and the
+          # local run's own result governs `### result:`.
+          note "CI is red at ${head:0:12} ($detail) - confirming it locally"
+          ci="fail ($detail)" ;;
+        *)
+          # FR-038. Every remaining outcome reads as "no CI answer" and
+          # takes the local run FR-030 already describes. None of them is
+          # a failure of the head.
+          note "no CI answer for ${head:0:12} ($outcome${detail:+: $detail})"
+          note "  - the local gate runs for this round (FR-038)" ;;
+      esac
+    fi
+  fi
   note "running the gate for #$pr against ${head:0:12} before the round"
   # FR-033. A gate that could not START is not a reason to lose the
   # round: run_gates `die`s on FR-007's empty list and on a work
@@ -7664,7 +7850,7 @@ gates_ensure() { # gates_ensure <pr> <src-dir> -> a log fresh for its head
   # copy-without-a-repository is the false GATE FAILED (#294). The
   # fifth marks the log this run overwrites as the head's one re-run,
   # whether or not the re-run itself ends in GATE TIMEOUT.
-  if ! ( run_gates "$src" "$lbl" "$head" keep-git "$retried" ); then
+  if ! ( run_gates "$src" "$lbl" "$head" keep-git "$retried" "$ci" ); then
     note "the gate could not run for #$pr - the round proceeds without it"
   fi
   return 0
@@ -9609,7 +9795,7 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # FR-030. What DOES run it is the line above the block: once, here, on
   # gsp's own clock, so the reviewer is handed a result for this very
   # head instead of FR-016's STALE line telling it to go and get one.
-  gates_ensure "$pr" "$REVIEW"
+  gates_ensure "$pr" "$REVIEW" review
   gates_blk=$(gates_block "$pr")
   [[ -n $reading ]] && note "reading: $(head -1 <<<"$reading")"
   # ENS-GSP-CALIB-001 FR-005/FR-008/FR-009. The cap is resolved HERE,
@@ -10309,7 +10495,7 @@ fix)
   # is not the one that log judged. The writer's own post-fix gate (its
   # method step 3) is untouched - that one judges a head which does not
   # exist until it pushes.
-  gates_ensure "$pr" "$wt"
+  gates_ensure "$pr" "$wt" fix
   gates_blk=$(gates_block "$pr")
   # FR-034: past this line the writer is running, so a nonzero exit is a
   # round that started and then failed, never one that never started.
@@ -14095,6 +14281,17 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            short after the sweep, it names each surviving dir
                            and both percentages on stderr. Advisory: the
                            report alone never changes the exit status
+     GSP_CI_GATE_WAIT=<s>  how long a REVIEW round waits for a pending CI
+                           run for its own head before it falls back to the
+                           local gate (default 1800). A pending run is never
+                           read as a failure; an elapsed budget is "no CI
+                           answer" and runs the local gate. A red CI run is
+                           always confirmed by one local run before the round
+                           reads the gate as failed, and GSP_FORCE=1 runs the
+                           local gate for a review round whatever CI says
+     GSP_CI_GATE_POLL=<s>  seconds between two reads of that CI result
+                           (default 30). A test seam: tests/gates shortens it
+                           to keep its own cases offline and fast
      GSP_ATTEMPT_LOG_BYTES=<n>     how much of a non-ok attempt's output is
                            retained in
                            $GSP_CACHE/attempt-<recipe>-<run>-<k>.log
