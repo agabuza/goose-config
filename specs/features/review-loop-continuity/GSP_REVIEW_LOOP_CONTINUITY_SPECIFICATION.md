@@ -430,11 +430,11 @@ file under `agabuza/ensans-storefront` is touched (H-06).
 
 Also in scope, added by v1.0.29 (§4.9): a delayed, bounded,
 growing-interval re-run of a round that would otherwise resolve NOT_RUN
-(FR-020, FR-024) on the `timeout` or `transient` class alone, hooked at
-the two call sites where classify_out's own class is ever the live
-value round_not_run receives (bin/gsp:9827-9829, 10514-10516) —
-review)'s own ladder-exhaustion call and fix)'s — immediately before
-the exit FR-025's code 5 would otherwise take; three new
+(FR-020, FR-024) on the `timeout` or `transient` class alone, hooked
+at the review) arm's ladder-exhaustion round_not_run call and the
+fix) arm's own — the two call sites where classify_out's own class is
+ever the live value each receives — immediately before the exit
+FR-025's code 5 would otherwise take; three new
 `GSP_NOTRUN_BACKOFF_*` variables in the `gsp --help` env block,
 alongside `GSP_NOTRUN_RETRIES` (§4.6). `loop`, `specloop` and `build` gain no
 call of their own — they drive `review`/`fix`, which gate themselves,
@@ -1803,13 +1803,14 @@ is excluded regardless of `GSP_WAIT_MAX`: FR-022 already gives it its
 own wait, through `wait_for_provider` and (once ENS-GSP-QUOTA-001
 ships) a platform-stated reset, and this section adds no second,
 competing wait for the one class that already has one (§3).
-*Acceptance:* five fixtures, one per excluded class (`auth`, `fail`,
+*Acceptance:* six fixtures, one per excluded class (`auth`, `fail`,
 `local`, a `context`-classed exhaustion already retried once by
+FR-022, an `action_limit`-classed exhaustion already retried once by
 FR-022, and a `quota`-classed exhaustion with `GSP_WAIT_MAX=0`), each
 with `GSP_NOTRUN_BACKOFF_RETRIES=3` set: assert none takes FR-035's
 delayed path — each resolves NOT_RUN or exits exactly as it does on
 `main` today, with no sleep taken and no `notrun-delay` row FR-038
-would otherwise write. A sixth fixture asserts a `transient`-classed
+would otherwise write. A seventh fixture asserts a `transient`-classed
 exhaustion (the `connection closed` phrase) takes the delayed path
 identically to a `timeout`-classed one.
 
