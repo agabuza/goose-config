@@ -7345,7 +7345,7 @@ gates_sweep_test_tmp() {   # gates_sweep_test_tmp -> always 0
     # read as part of the work directory's name. The report itself is
     # unchanged - it lands where it always did.
     python3 "$CLEAN_LIB" --cache "$CACHE" --repo "$REPO" \
-      --gates-root "$(gates_root)" sweep --test-tmp >&2 || rc=$?
+      sweep --test-tmp >&2 || rc=$?
   else
     rc=127
   fi

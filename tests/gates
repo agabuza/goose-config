@@ -423,15 +423,19 @@ FR-024's own glob reads), how many `g.*` work dirs existed under the
 gates root at the moment it was called - zero proves it ran before
 FR-005's `mktemp -d` and after FR-014's prune - and its own argv, then
 exits the code the case asked for.
+
+The gates root comes from $GATES_SWEEP_GATES_ROOT, which `sweep_run`
+sets to the same directory it pins $GSP_GATES_TMP to. The real call
+passes no `--gates-root`: ENS-GSP-PROV-001's `sweep()` forwards that
+value to `sweep_gates()` alone, behind `if gates_tmp:`, which the
+`--test-tmp` class never sets.
 """
 import glob
 import os
 import sys
 
 argv = sys.argv[1:]
-root = ""
-if "--gates-root" in argv:
-    root = argv[argv.index("--gates-root") + 1]
+root = os.environ.get("GATES_SWEEP_GATES_ROOT", "")
 here = [p for p in glob.glob(os.path.join(root, "g.*"))
         if not p.endswith(".pid")] if root else []
 with open(os.environ["GATES_SWEEP_RECORD"], "a") as fh:
@@ -448,7 +452,8 @@ SWEEPSTUB
 sweep_run() {
   local ft=$1 rc=$2 skip=$3 cache=$4 gt=$5; shift 5
   ( export TMPDIR="$ft" GATES_SWEEP_RC="$rc" \
-      GATES_SWEEP_RECORD="$ft/record" GSP_CLEAN_LIB="$SWEEP_STUB"
+      GATES_SWEEP_RECORD="$ft/record" GSP_CLEAN_LIB="$SWEEP_STUB" \
+      GATES_SWEEP_GATES_ROOT="$gt"
     if [[ -n $skip ]]; then export GSP_GATES_SKIP_SWEEP="$skip"
     else unset GSP_GATES_SKIP_SWEEP; fi
     gg "$cache" "$gt" "$@" )
