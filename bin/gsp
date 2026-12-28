@@ -5425,7 +5425,25 @@ skeptic_gate() {   # skeptic_gate <arm> <pr>
     skeptic_skip_row "$arm" "$pr"
     return 0
   fi
-  "$0" skeptic "$pr" || true
+  # ENS-GSP-SKEPTIC-001 FR-046 (issue #364). FR-022's one call site is
+  # also the one place a head's gate result is handed DOWN, because this
+  # is the only place in the lane that is both past the READY ack and
+  # inside the arm whose own review or fix round established it.
+  #
+  # `gates_block` renders that round's identical text from the identical
+  # cached log (ENS-GSP-GATES-001 FR-016/FR-031, FR-039's named
+  # consumer) - the same function, the same `$CACHE/gates-review-pr<pr>
+  # .log`, the same head. It is a READER and never a producer: it runs
+  # no gate, and FR-030's per-head establisher gains no caller anywhere
+  # in this unit, which `tests/skeptic` asserts by counting them (§4,
+  # FR-046). The `skeptic)` arm itself reads neither, which is what
+  # keeps this one mechanism one mechanism rather than two to sync.
+  #
+  # Passed per invocation rather than exported at this function's scope:
+  # the value belongs to THIS pr's call and must not reach anything else
+  # the arm runs afterwards.
+  GSP_SKEPTIC_GATES=$(gates_block "$pr" 2>/dev/null || true) \
+    "$0" skeptic "$pr" || true
   head=$(current_head "$pr" 2>/dev/null || true)
   [[ -n $head ]] || head=$(ready_ack_sha "$pr" || true)
   skeptic_resolve "$arm" "$pr" "$head"
@@ -13073,6 +13091,41 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
                                           "governing specification" \
                                           "$sk_rest_spec" \
                                           "$sk_spec_text")")
+  # FR-046 (issue #364): the gate result, in CODE MODE ONLY, and only
+  # ever the text the calling arm handed down. Nothing is read, called
+  # or re-derived here - not the cached per-head log, not the function
+  # that establishes it, not a gate command - because that result
+  # already exists once per head and a second path to it would be a
+  # second thing to keep in sync (§5.3).
+  #
+  # The key is passed NOT AT ALL otherwise: a spec-mode run has no such
+  # block (ENS-GSP-GATES-001 touches the two PR recipes and never
+  # `spec-review.yaml`), ask mode has no head, and FR-022's printed
+  # resume invocation is an operator at a terminal with no round behind
+  # it. Each takes the recipe's own default, which states the review
+  # round is the evidence and names no gate for this role to run - and
+  # which is why the spec-mode parameter list is unchanged by this unit.
+  #
+  # A fourth case takes that default too, and for the same reason the
+  # other three do: `gates_block` found NO cached log for this head and
+  # rendered `$GATES_NONE` instead - which is not a gate result at all
+  # but FR-015's instruction to establish one yourself, the single
+  # sentence FR-046 names as the reason this role carries a default of
+  # its own ("FR-015's default ends `establish it yourself` and FR-045
+  # forbids this role exactly that"). Handing that text down would tell
+  # the Skeptic to do the one thing FR-045 states it does not do, so a
+  # block carrying it is no hand-down: the key is omitted and the
+  # recipe's own default - the review round at this head is the
+  # evidence, and you do not establish one yourself - supplies the
+  # value. The test is `$GATES_NONE` itself, never a copy of its
+  # wording, so the two cannot drift (ENS-GSP-GATES-001 FR-015).
+  if [[ $sk_mode == code && -n ${GSP_SKEPTIC_GATES:-} \
+        && $GSP_SKEPTIC_GATES != *"$GATES_NONE"* ]]; then
+    sk_params+=(--params gates="$(param_bound "gate result" \
+                                    "The review round at this head
+     established it; this role establishes none of its own (FR-045)." \
+                                    "$GSP_SKEPTIC_GATES")")
+  fi
   fi
   # --- FR-033: the model call. ONE call, and no retry of this arm's
   # own (v1.3.0-v1.3.6, OD-GSP-SKEPTIC-001-032).
@@ -13157,6 +13210,36 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
     # Every rung is spent, the named fallback included - `goose_run`
     # walked the whole order inside this one call (FR-033), so there is
     # nothing left to ask and this falls straight to the resolution.
+    #
+    # FR-047 (issue #364): WHICH exhaustion, in words, on both artefacts
+    # an operator reads. The role's own 1500s wall clock running out
+    # (FR-025) and a last rung that refused - auth, quota, a context
+    # overflow - used to leave the identical sentence here and the
+    # identical free text on the incident row, so #347's eleven
+    # `timeout` rows could not be told apart from any other spent ladder
+    # without opening the raw capture (§2.9).
+    #
+    # The word comes from `last_attempt_row`'s own class vocabulary
+    # (ENS-GSP-CONT-001 FR-021), read back from the row `goose_run`
+    # already wrote - no second classifier of this arm's own. It is
+    # addressed by the correlation pair `corr_pr_round` set at the top
+    # of whichever preamble ran, never by `$pr`, which is UNBOUND in ask
+    # mode (FR-043) and would stop the arm here with "pr: unbound
+    # variable" on the one path this branch exists to describe.
+    sk_exh_row=$(last_attempt_row "${GSP_CORR_PR:-$CORR_UNKNOWN}" \
+                   "${GSP_CORR_ROUND:-$CORR_UNKNOWN}")
+    if [[ ${sk_exh_row%%	*} == timeout ]]; then
+      sk_exh="the role's own wall clock elapsed before any rung returned"
+      sk_exh+=" an envelope"
+      sk_exh_rec=$sk_exh
+    else
+      # Every other class this row can report - `quota`, `context`,
+      # `action_limit`, `transient`, `auth`, `fail`, `empty` - is a rung
+      # that refused, and keeps the text this document already used.
+      # `local` never reaches this branch (it returns above).
+      sk_exh="every rung spent or failed"
+      sk_exh_rec="no rung produced a valid envelope"
+    fi
     if (( sk_ask )); then
       # FR-043: an ask that could not be answered leaves the lane NOT
       # drafting and writes no record at all. There is nothing for an
@@ -13164,18 +13247,21 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
       # not drafted, so the owner has nothing to merge and no verdict
       # to be shown; the next run after the fix asks the same ask.
       incident skeptic-unavailable "skeptic ask#$sk_aid" failed \
-        "ask=$sk_aid every rung spent or failed"
+        "ask=$sk_aid $sk_exh"
       die5 "the Skeptic could not answer ask $sk_aid on any rung - the
      calling lane is NOT drafting (FR-043). Trace: $sk_raw"
     fi
     incident skeptic-unavailable "skeptic pr#$pr" failed \
-      "every rung spent or failed"
+      "$sk_exh"
     # One write, already resolved: `--unavailable` carries
     # `answered: implicit-unavailable` and the detail together
-    # (FR-021, FR-033). No `record resolve` follows.
+    # (FR-021, FR-033). No `record resolve` follows. FR-047 changes the
+    # detail's TEXT on the `timeout` class and nothing else about this
+    # write: the kind, the `answered` value and every other class's
+    # sentence are untouched.
     skeptic_rec write "$pr" "$sk_head" --mode "$sk_mode" \
       --run "$sk_runs" --digest "$sk_digest" --unavailable \
-      --detail "no rung produced a valid envelope" >/dev/null
+      --detail "$sk_exh_rec" >/dev/null
   else
   # --- step 9: the envelope, the budget and the evidence filter.
   # Deliberately not `*.json`: FR-012 fixes
