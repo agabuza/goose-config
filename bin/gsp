@@ -7317,6 +7317,43 @@ gates_prune() {   # gates_prune <root> <older-than-minutes>
   return 0
 }
 
+# FR-041/FR-042/FR-043. `tests/run` opens its own work directory with
+# `mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX"` (tests/run:77), and
+# a run killed before its EXIT trap leaves it there: ${TMPDIR:-/tmp} was
+# measured at 92 percent or more of that filesystem's inodes six times in
+# about twelve hours (#369). ENS-GSP-PROV-001 §4.6 (FR-024 to FR-028)
+# already states the sweep for exactly that pattern, but only an operator
+# running `gsp clean` ever reached it; an unattended gate run never did.
+#
+# This is the CALL SITE and nothing else. The glob, the `.pid` liveness
+# rule, the age floor, the low-free-space behaviour that drops that floor
+# and the reporting are all that document's, read through its own
+# `sweep --test-tmp` entry point - none of it is duplicated here (FR-041).
+# A non-zero exit is the TRIGGER failing, never the gate it precedes
+# failing, so it is named in one line and the run continues, exactly as
+# gates_prune's own failure already does (FR-042).
+gates_sweep_test_tmp() {   # gates_sweep_test_tmp -> always 0
+  local rc=0
+  # FR-043. One invocation's opt-out, and nothing else: `gsp clean`'s own
+  # unconditional sweep (ENS-GSP-PROV-001 FR-026) is a different dispatch
+  # arm and does not read this.
+  [[ ${GSP_GATES_SKIP_SWEEP:-} == 1 ]] && return 0
+  if [[ -n ${CLEAN_LIB:-} && -r ${CLEAN_LIB:-} ]]; then
+    # stdout is redirected because the one caller reads this through a
+    # command substitution: the sweep reports on stderr (gsp-clean's
+    # `emit`/`keep`), but a class that printed a path on stdout would be
+    # read as part of the work directory's name. The report itself is
+    # unchanged - it lands where it always did.
+    python3 "$CLEAN_LIB" --cache "$CACHE" --repo "$REPO" \
+      sweep --test-tmp >&2 || rc=$?
+  else
+    rc=127
+  fi
+  (( rc == 0 )) || note "the gsp-index-test.* sweep exited $rc - reported," \
+    "not fatal: this gate run continues (ENS-GSP-PROV-001 §4.6)"
+  return 0
+}
+
 # FR-006's trap body. It also stops a gate still running under the
 # directory: bash defers a trap until the running foreground command
 # finishes, so run_gates waits on a BACKGROUND job and this is reached
@@ -7348,12 +7385,17 @@ gates_rm_all() {
 
 # FR-008. The pid file is what `gsp clean --gates-tmp` (FR-013) and the
 # entry prune (FR-014) read to tell a live run's directory from a leak.
-gates_workdir() {   # gates_workdir -> a fresh work dir, pid file written
+gates_workdir() {   # gates_workdir [sweep] -> fresh work dir, pid file written
   local root w
   root=$(gates_root)
   gates_check_root "$root"
   mkdir -p "$root" || die "cannot create the gate work root '$root'"
   gates_prune "$root" "${GSP_GATES_PRUNE_MINUTES:-60}"
+  # FR-041. After FR-014's prune, immediately before FR-005's own
+  # `mktemp -d`, and for run_gates' own entry alone: `gsp baseline`
+  # materialises its extraction tree through this same function (FR-008)
+  # and passes no argument, so its work directory is unchanged.
+  [[ ${1:-} == sweep ]] && gates_sweep_test_tmp
   w=$(mktemp -d "$root/g.XXXXXX") \
     || die "cannot create a gate work directory under '$root'"
   printf '%s\n' "$$" > "$w.pid"
@@ -7468,7 +7510,9 @@ run_gates() {   # run_gates <src> <label> [sha] [keep-git] [retried] [ci]
       GATE_COMMIT=$(git -C "$src" rev-parse HEAD 2>/dev/null) || GATE_COMMIT=""
       [[ -n $GATE_COMMIT ]] || GATE_COMMIT=unknown
     fi
-    work=$(gates_workdir)
+    # FR-041. `sweep` is this one entry point's own argument: run_gates
+    # triggers ENS-GSP-PROV-001's `--test-tmp` sweep, run_baseline does not.
+    work=$(gates_workdir sweep)
     gates_register "$work"
     # FR-006. Installed BEFORE the copy begins, so the removal depends on
     # neither the copy completing nor the gates passing.
@@ -14309,6 +14353,11 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_CLEAN_GATES_HOURS=<n>     age at which `clean --gates-tmp` retires a
                            gate work dir (default 24); one whose .pid names a
                            live process is kept at any age
+     GSP_GATES_SKIP_SWEEP=1        skip, for one gate run only, the
+                           `gsp-index-test.*` sweep run_gates triggers before
+                           it opens its own work dir (ENS-GSP-PROV-001 §4.6).
+                           Unset or any other value runs it; `gsp clean`'s own
+                           sweep is a different arm and ignores this
      GSP_CLEAN_TEST_TMP_STALE_HOURS=<n>
                            age at which `clean --test-tmp` retires an
                            unowned gsp-index-test.* work dir (default 2,
