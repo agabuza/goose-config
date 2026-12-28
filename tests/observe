@@ -530,18 +530,11 @@ $(ckof '[{"conclusion":"SUCCESS"},{"conclusion":"FAILURE"},
 # nothing - §5.4 grades that `unknown` and the fold changed neither.
 [[ $(ckof '[]') == none ]] \
   || fail "§5.2: an empty rollup reduces to $(ckof '[]')"; ok
-# The mapping lives in this module and nowhere else: FR-034's gate is a
-# single call into it and restates no part of the reduction.
+# The mapping lives in this module and nowhere else. That gsp-case holds
+# no second copy of it is ENS-GSP-CONT-001 FR-034's own row, asserted by
+# name and by the state words' shape in tests/continuity.
 [[ $(grep -c 'def checks_of' "$OBH") -eq 1 ]] \
   || fail "§5.2: the reducer is defined more than once"; ok
-grep -q 'def fold_legacy' "$repo/libexec/gsp-case" \
-  && fail "§5.2: libexec/gsp-case still folds a legacy state itself"; ok
-# ...checked by the mapping's own shape, not only by that one name: a
-# legacy `state` word used as a dict key in gsp-case is the fold being
-# written there a second time under whatever name.
-grep -qE '"(SUCCESS|ERROR|FAILURE|PENDING|EXPECTED)"[[:space:]]*:' \
-  "$repo/libexec/gsp-case" \
-  && fail "§5.2: libexec/gsp-case maps a legacy state word itself"; ok
 # ...and the record's own `checks` cell carries the new count, so a
 # reader of observed.json can tell a running check from a concluded one
 # (§5.2's own field, read off a real lane end rather than asserted).

@@ -542,14 +542,16 @@ def ci_gate(pr: int, head: str, repo: str) -> tuple[str, str]:
     # `checks_gate` gives it.
     if not isinstance(rollup, list) or not rollup:
         return (CI_NONE, "the rollup for this head is empty")
-    folded = fold_legacy(rollup)
-    counts = obs.checks_of({"statusCheckRollup": folded})
+    # FR-034: the raw rollup in, the counts out - the same shared
+    # reducer `checks_gate` reuses, read here for a second, independent
+    # decision and restating no part of the reduction.
+    counts = obs.checks_of(row)
     if not counts:
         return (CI_UNKNOWN, "the rollup for this head reduced to nothing")
     by = counts.get("by_conclusion") or {}
-    # An entry the fold could not place is a shape this reduction cannot
-    # read: not a pass, not a fail, and never "still running" - it is
-    # FR-038's unparseable case and takes the local path.
+    # An entry the reducer's own fold could not place is a shape this
+    # read cannot interpret: not a pass, not a fail, and never "still
+    # running" - FR-038's unparseable case, which takes the local path.
     if by.get(obs.UNKNOWN):
         return (CI_UNKNOWN,
                 "%d rollup entr(ies) this read cannot place"
@@ -557,9 +559,8 @@ def ci_gate(pr: int, head: str, repo: str) -> tuple[str, str]:
     # FR-036 before FR-037: a round with anything still running has no
     # finished red run to confirm, so pending wins over a failing
     # conclusion sitting beside it.
-    for check in folded:
-        if isinstance(check, dict) and not check.get("conclusion"):
-            return (CI_PENDING, "")
+    if counts.get("pending"):
+        return (CI_PENDING, "")
     for word in GATE_REFUSING:
         if by.get(word):
             return (CI_FAIL, "%s: %d" % (word, by[word]))

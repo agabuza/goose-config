@@ -48,10 +48,8 @@ REPORTED = "reported"
 INFERRED = "inferred"
 UNKNOWN = "unknown"
 
-# §5.2: a legacy commit status, folded into the field a modern check
-# would have carried. SUCCESS/ERROR/FAILURE are concluded; PENDING and
-# EXPECTED are GitHub's own not-yet-started words (ENS-GSP-CONT-001
-# FR-034).
+# FR-015: a legacy commit status, folded into the field a modern check
+# would have carried, before it is counted.
 LEGACY_CONCLUSION = {"SUCCESS": "SUCCESS", "ERROR": "FAILURE",
                      "FAILURE": "FAILURE"}
 LEGACY_STATUS = {"PENDING": "QUEUED", "EXPECTED": "QUEUED"}
@@ -207,16 +205,12 @@ def checks_of(row):
     """§5.2: the one call's per-check conclusions, as counts. The record
     holds no log text, so there is nothing in it to redact.
 
-    A legacy commit status - an entry with neither `conclusion` nor
-    `status`, identified only by its own `state` - is folded into one of
-    those two fields by LEGACY_CONCLUSION/LEGACY_STATUS before
-    `by_conclusion` is built, so `unknown` holds only an entry carrying
-    none of the three: a shape this reduction cannot place at all.
-
-    `pending` is the count of entries left carrying no `conclusion`
-    after that fold, whatever `status` word they carry - the one signal
-    `by_conclusion` cannot give back on its own, since a check that is
-    still running reports its word there beside the concluded ones.
+    FR-015's fold runs before `by_conclusion` is built, so `unknown`
+    holds only an entry carrying none of `conclusion`, `status` or
+    `state`: a shape this reduction cannot place at all. FR-016's
+    `pending` is the one signal `by_conclusion` cannot give back on its
+    own, since a running check reports its word there beside the
+    concluded ones.
     """
     rollup = (row or {}).get("statusCheckRollup")
     if not isinstance(rollup, list):
