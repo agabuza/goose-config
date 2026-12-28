@@ -8,6 +8,5 @@
 | #327 | fix(gsp): keep a finished review's verdict when goose prints to stderr | fix/verdict-post-condition-clean-stdout |
 | #380 | feat(gsp): ENS-GSP-CORPUS-001 FR-012 — gsp build-pr takes --spec <id> (#363) | feat/gsp-corpus-layout-pr363 |
 | #381 | Implement ENS-GSP-CONT-001 FR-034: checks_of classifies a legacy commit status, checks_gate is one call into it (#336) | feat/gsp-review-loop-continuity-pr373 |
-| #388 | feat(gates): ENS-GSP-GATES-001 FR-041–FR-044 — run_gates triggers PROV-001's test-tmp sweep (#369) | feat/gsp-configurable-gates-pr384 |
 | #389 | spec(cont): ENS-GSP-CONT-001 v1.0.29 — delayed re-run after a transient outage | spec/delayed-rerun-after-transient-outage |
 | #390 | Implement ENS-GSP-SKEPTIC-001 FR-045/FR-046/FR-047: the gate the Skeptic does not run (#364) | feat/gsp-skeptic-lane-pr387 |
