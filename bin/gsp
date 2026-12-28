@@ -264,8 +264,11 @@ declare -A SUBCMD_USAGE=(
      The document in plain language, for the owner, under four headings.
      Writes $GSP_CACHE/paraphrase-<id>.md and prints that path. It posts
      nothing to the PR and it is never a review round.'
-  [build-pr]='usage: gsp build-pr <merged-spec-pr> ["focus"] [max-rounds]
-     [--round-cap <n> --round-cap-reason "<text>"]'
+  [build-pr]='usage: gsp build-pr [--spec <id>] <merged-spec-pr> ["focus"]
+     [max-rounds] [--round-cap <n> --round-cap-reason "<text>"]
+     --spec <id> selects which specification to build when the merged PR
+     changes more than one: an exact Specification ID or an exact file
+     basename, among only the specifications that PR changes.'
   [case]="usage: gsp case <pr> [--json] [--prior] [--rebuild]
      The per-PR case file: every tracked finding by stable id, with the
      status the fixer's own round comment gave it. Local and free.
@@ -6617,6 +6620,65 @@ governing_specs() {
     | grep -vE '^specs/(changes|state)/|/decisions/' \
     || true
 }
+# ENS-GSP-CORPUS-001 FR-012: `build-pr`'s optional `--spec <id>`, taken
+# off the argument list before the positional <merged-spec-pr>
+# ["focus"] [max-rounds] are read - the shape round_cap_args() already
+# established for this command's flags.
+build_pr_spec_arg() {   # build_pr_spec_arg "$@" -> BUILD_PR_REST
+  BUILD_PR_SPEC=''
+  BUILD_PR_REST=()
+  while (( $# )); do
+    case "$1" in
+      --spec)
+        [[ $# -ge 2 && -n ${2:-} ]] \
+          || die "--spec needs a Specification ID or a file basename"
+        BUILD_PR_SPEC="$2"; shift 2 ;;
+      *) BUILD_PR_REST+=("$1"); shift ;;
+    esac
+  done
+}
+# FR-012's matcher. The candidate list is the specifications THIS PR
+# changes and nothing else: the id is matched against their
+# Specification IDs and their file basenames, and nothing is resolved
+# from disk the way `gsp build`'s own <spec name|id|path> argument is.
+# A candidate's id is read out of the merged commit the source PR
+# produced, pinned by its sha - never off whichever commit the
+# long-lived $MAIN checkout happens to be sitting on, which need not be
+# synced to that merge at all. A candidate that commit does not carry
+# still matches by basename.
+build_pr_pick_spec() {   # build_pr_pick_spec <sha> <id> <changed>... -> <path>
+  local sha=$1 want=$2 p sid
+  shift 2
+  for p in "$@"; do
+    sid=$(git -C "$MAIN" show "$sha:$p" 2>/dev/null | spec_id_of)
+    if [[ -n $sid && $want == "$sid" ]]; then
+      printf '%s\n' "$p"; return 0
+    fi
+  done
+  for p in "$@"; do
+    if [[ $want == "${p##*/}" ]]; then
+      printf '%s\n' "$p"; return 0
+    fi
+  done
+  return 1
+}
+# FR-012: ONE refusal for both ways the selection fails - a
+# multi-specification PR given no id, and an id that matches none of
+# the specifications the PR changes - so an operator reads the same
+# candidate list and the same `--spec` form either way, rather than two
+# separately worded messages. It keeps today's "exactly one governing
+# specification" phrase verbatim, which tests/corpus asserts.
+build_pr_spec_die() {   # build_pr_spec_die <pr> <tail> <changed>...
+  local pr=$1 tail=$2
+  shift 2
+  die "PR #$pr must change exactly one governing specification
+     (records, change files, state, README and constitution excluded),
+     or select which of the specifications it changes to build with
+     --spec <id> - an exact Specification ID or an exact file basename.
+     changed:
+$(printf '%s\n' "$@" | sed 's/^/       /')
+     $tail"
+}
 # ENS-GSP-SKEPTIC-001 FR-018: the specification PR that produced a thing,
 # resolved in three ordered steps and in ONE place - `gsp build`'s
 # Skeptic stop, `gsp build-pr`'s, and §5.3's code-mode governing-spec
@@ -10942,6 +11004,11 @@ build-pr)
   # FR-015. `round_cap_args` EXPORTS what it finds, so the `exec "$0" build`
   # below carries the raise and its reason onward without a fourth argument.
   round_cap_args "$@"; set -- "${ROUND_CAP_REST[@]+"${ROUND_CAP_REST[@]}"}"
+  # ENS-GSP-CORPUS-001 FR-012. Parsed here, beside FR-015's flag pair
+  # and before need_pr, so every positional read below is the same
+  # whether or not an id was given.
+  build_pr_spec_arg "$@"
+  set -- "${BUILD_PR_REST[@]+"${BUILD_PR_REST[@]}"}"
   need_pr "${1:-}" build-pr
   # Unattended run: a spent subscription must park and resume, not abort and
   # leave a half-built PR behind. Swapping providers is still tried first;
@@ -10965,15 +11032,41 @@ build-pr)
     || die "PR #$source_pr merged into '$source_base', but this run builds from '$base' (set GSP_SPEC_BASE=$source_base if intentional)."
   mapfile -t source_specs < <(gh pr view "$source_pr" --repo "$REPO" --json files -q '.files[].path' \
     | governing_specs)
-  (( ${#source_specs[@]} == 1 )) \
-    || die "PR #$source_pr must change exactly one governing specification \
-(records, change files, state, README and constitution excluded); \
-found ${#source_specs[@]}: ${source_specs[*]}"
-  rel=${source_specs[0]}
+  # ENS-GSP-CORPUS-001 FR-012. One changed governing specification
+  # builds exactly as it always has and needs no id; more than one needs
+  # `--spec <id>` to say which. The selection is local to this candidate
+  # list - ENS-GSP-SKEPTIC-001 FR-018's resolve_source_spec_pr answers
+  # the other direction (an already-built implementation PR -> its
+  # governing specification) and is not involved here.
+  # With no id there is nothing to match, so this half settles before
+  # the fetch below reaches the network - the order tests/corpus's
+  # two-specification case has always pinned: a PR changing more than
+  # one governing specification is refused by name here, not by a merge
+  # check it never needed to run.
+  if [[ -z $BUILD_PR_SPEC ]]; then
+    (( ${#source_specs[@]} == 1 )) \
+      || build_pr_spec_die "$source_pr" \
+           "found ${#source_specs[@]}, and no --spec <id> was given." \
+           "${source_specs[@]+"${source_specs[@]}"}"
+    rel=${source_specs[0]}
+  fi
+  # Once, and ahead of the only two reads pinned to $merge_sha - the id
+  # a candidate is matched by, just below, and the moved-path follow
+  # further down: the commit has to be in $MAIN's object store, and
+  # verified contained in origin/$base, before either reads from it.
   note "fetching origin/$base and verifying merge ${merge_sha:0:12}"
   git -C "$MAIN" fetch origin "$base" >&2
   git -C "$MAIN" merge-base --is-ancestor "$merge_sha" "origin/$base" \
-    || die "PR #$source_pr says it merged, but merge commit $merge_sha is not contained in origin/$base."
+    || die "PR #$source_pr says it merged, but merge commit $merge_sha \
+is not contained in origin/$base."
+  if [[ -n $BUILD_PR_SPEC ]]; then
+    rel=$(build_pr_pick_spec "$merge_sha" "$BUILD_PR_SPEC" \
+            "${source_specs[@]+"${source_specs[@]}"}") \
+      || build_pr_spec_die "$source_pr" \
+           "--spec $BUILD_PR_SPEC was given and matched none of them." \
+           "${source_specs[@]+"${source_specs[@]}"}"
+    note "--spec $BUILD_PR_SPEC selects $rel"
+  fi
   # A specification merged before ENS-GSP-CORPUS-001 names its old flat
   # path; follow it by the id the document states, not by the path.
   if ! git -C "$MAIN" cat-file -e "origin/$base:$rel" 2>/dev/null; then
