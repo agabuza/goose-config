@@ -59,7 +59,7 @@ Recorded in `decisions/OD-GSP-CONT-001-006.md`, which supersedes
 
 Recorded in `decisions/OD-GSP-CONT-001-007.md`.
 
-### 0.8 Are GSP_NOTRUN_DELAY_BASE and GSP_NOTRUN_DELAY_BUDGET's defaults right?
+### 0.8 Are GSP_NOTRUN_BACKOFF_BASE/BUDGET's defaults right?
 
 Recorded in `decisions/OD-GSP-CONT-001-008.md`.
 
@@ -435,8 +435,8 @@ the two call sites where classify_out's own class is ever the live
 value round_not_run receives (bin/gsp:9827-9829, 10514-10516) —
 review)'s own ladder-exhaustion call and fix)'s — immediately before
 the exit FR-025's code 5 would otherwise take; three new
-`GSP_NOTRUN_DELAY_*` variables in the `gsp --help` env block, alongside
-`GSP_NOTRUN_RETRIES` (§4.6). `loop`, `specloop` and `build` gain no
+`GSP_NOTRUN_BACKOFF_*` variables in the `gsp --help` env block,
+alongside `GSP_NOTRUN_RETRIES` (§4.6). `loop`, `specloop` and `build` gain no
 call of their own — they drive `review`/`fix`, which gate themselves,
 the same pattern FR-010's lane gate and FR-015's cap check already
 follow (§4.2, §4.4). Out of
@@ -1718,7 +1718,7 @@ from `ready`'s subprocess output.
 | **FR-038** | Each delayed re-run writes one incident row of its own. |
 | **FR-039** | The total wait is bounded; spending it exits as today. |
 
-**FR-035.** `GSP_NOTRUN_DELAY_RETRIES` (default **0**, the same
+**FR-035.** `GSP_NOTRUN_BACKOFF_RETRIES` (default **0**, the same
 "0 means off" convention `GSP_WAIT_MAX` already carries at FR-020's
 QUEUED bound, §4.6) governs a second, outer retry layer wrapped around
 the two call sites FR-022 already names — `review)`'s
@@ -1726,35 +1726,36 @@ the two call sites FR-022 already names — `review)`'s
 `goose_run pr-fix --post-ref` call. Once FR-022's own same-rung,
 immediate retries are exhausted and the round would resolve NOT_RUN
 (FR-020) on a class FR-037 marks eligible, and
-`GSP_NOTRUN_DELAY_RETRIES` is non-zero, `gsp` waits (FR-039's delay)
-and makes one further whole attempt of the same round — the same round
-number, the same case file, the same findings file, captured in a
-`$raw` of its own: by the time the hook is reached, `review)`'s
-`$raw` has already been renamed to `pr<pr>-round<r>.failed.log`
-(bin/gsp:9826) and `fix)`'s `$fix_raw` to
-`pr<pr>-round<r>.fix.failed.log` (bin/gsp:10513) — both paths keyed
-by pr and round only (bin/gsp:9625, 10490), not by attempt, and
-`notrun_loop` truncates `$raw` at the head of every invocation
-(bin/gsp:4858) — so the hook this amendment adds must itself copy
-that file to an attempt-numbered path, e.g.
-`pr<pr>-round<r>.attempt<n>.failed.log`, immediately after each
-exhaustion and before the next delayed attempt starts, or each
-attempt's trace overwrites the one before — instead of taking
-FR-025's code-5 exit. This repeats, FR-039's own growing delay apart
-each time, until an attempt resolves VERDICT (the round proceeds
-from there exactly as today), the class stops being eligible
-(FR-037), `GSP_NOTRUN_DELAY_RETRIES` attempts have been spent, or
-FR-039's total budget runs out — whichever comes first. Default 0 means a bare
-`review`/`fix` invocation, and every `loop`/`specloop`/`build`
-invocation that does not export the variable, behaves exactly as today
-(§2's own evidence: "Re-run the same command when the upstream
-recovers"); only an operator who sets it opts an unattended chain into
-retrying its own outage.
-*Acceptance:* a fixture with `GSP_NOTRUN_DELAY_RETRIES` unset, and a
+`GSP_NOTRUN_BACKOFF_RETRIES` is non-zero, `gsp` waits (FR-039's delay)
+and makes one further whole attempt of the same round, instead of
+taking FR-025's code-5 exit — the same round number, the same case
+file, the same findings file. By the time the hook is reached,
+`review)`'s `$raw` has already been renamed to
+`pr<pr>-round<r>.failed.log` (bin/gsp:9901) and `fix)`'s `$fix_raw` to
+`pr<pr>-round<r>.fix.failed.log` (bin/gsp:10588) — both paths keyed
+by pr and round only (bin/gsp:9700, 10565), not by attempt — and
+`notrun_loop` truncates the capture file at the head of every
+invocation (bin/gsp:4866), the same truncation an in-round FR-022
+retry already causes, so a delayed attempt shares that same path and
+the same truncation. The hook this amendment adds copies nothing of
+its own: the shared `.failed.log` keeps being overwritten exactly as
+it is today, and the record of what an earlier attempt did is
+FR-038's own incident row for it, not a kept trace. This repeats,
+FR-039's own growing delay apart each time, until an attempt
+resolves VERDICT (the round proceeds from there exactly as today),
+the class stops being eligible (FR-037), `GSP_NOTRUN_BACKOFF_RETRIES`
+attempts have been spent, or FR-039's total budget runs out —
+whichever comes first. Default 0 means a bare `review`/`fix`
+invocation, and every `loop`/`specloop`/`build` invocation that does
+not export the variable, behaves exactly as today (§2's own evidence:
+"Re-run the same command when the upstream recovers"); only an
+operator who sets it opts an unattended chain into retrying its own
+outage.
+*Acceptance:* a fixture with `GSP_NOTRUN_BACKOFF_RETRIES` unset, and a
 second with it set to `0`, each against a `timeout`-classed exhaustion:
 both resolve NOT_RUN and exit FR-025's code 5 on the first exhaustion
 after FR-022's own retries, unchanged from `main`. A third fixture with
-`GSP_NOTRUN_DELAY_RETRIES=2` and a stub ladder that returns
+`GSP_NOTRUN_BACKOFF_RETRIES=2` and a stub ladder that returns
 `GOOSE_NOTRUN_RC` classed `timeout` through FR-022's own retries on
 attempts 1-2 and a valid verdict on attempt 3: asserts exactly one
 delayed re-run's wait is taken between attempts 2 and 3, the round
@@ -1805,7 +1806,7 @@ competing wait for the one class that already has one (§3).
 *Acceptance:* five fixtures, one per excluded class (`auth`, `fail`,
 `local`, a `context`-classed exhaustion already retried once by
 FR-022, and a `quota`-classed exhaustion with `GSP_WAIT_MAX=0`), each
-with `GSP_NOTRUN_DELAY_RETRIES=3` set: assert none takes FR-035's
+with `GSP_NOTRUN_BACKOFF_RETRIES=3` set: assert none takes FR-035's
 delayed path — each resolves NOT_RUN or exits exactly as it does on
 `main` today, with no sleep taken and no `notrun-delay` row FR-038
 would otherwise write. A sixth fixture asserts a `transient`-classed
@@ -1828,17 +1829,17 @@ incidents summary` already gives `refusal` and `round-cap` rows.
 *Acceptance:* the FR-035 three-attempt fixture (one delayed re-run)
 asserts exactly one `notrun-delay`/`retry` row naming `attempt=1` and
 the delay FR-039 computed for it. A fixture with
-`GSP_NOTRUN_DELAY_RETRIES=3` and every attempt `timeout`-classed
+`GSP_NOTRUN_BACKOFF_RETRIES=3` and every attempt `timeout`-classed
 (FR-039's budget never reached) asserts three rows, `attempt=1`,
 `attempt=2`, `attempt=3`, each naming its own growing delay and the
 same PR and round.
 
 **FR-039.** Each delayed re-run's wait grows from
-`GSP_NOTRUN_DELAY_BASE` seconds (default 60, provisional —
+`GSP_NOTRUN_BACKOFF_BASE` seconds (default 60, provisional —
 OD-GSP-CONT-001-008, §0.8): attempt `n`'s delay is
-`GSP_NOTRUN_DELAY_BASE * 2^(n-1)` seconds, the conventional doubling
+`GSP_NOTRUN_BACKOFF_BASE * 2^(n-1)` seconds, the conventional doubling
 shape a retry backoff already takes, bounded by whatever remains of
-`GSP_NOTRUN_DELAY_BUDGET` seconds (default 1800 — the same figure
+`GSP_NOTRUN_BACKOFF_BUDGET` seconds (default 1800 — the same figure
 `GSP_WAIT_MAX`'s own default already uses, §2, reused rather than
 invented; provisional for the same reason, OD-GSP-CONT-001-008) counted
 across every delayed attempt of one round. Before taking a delay, `gsp`
@@ -1849,20 +1850,20 @@ feature off — a truncated, shorter-than-scheduled wait is never taken,
 so a delay named in `incidents.log` (FR-038) is always the delay that
 was actually honoured. Both variables are read once per round, and are
 the two seams the acceptance criteria below drive directly with no
-real multi-minute wait: a test setting `GSP_NOTRUN_DELAY_BASE=1`
+real multi-minute wait: a test setting `GSP_NOTRUN_BACKOFF_BASE=1`
 exercises the identical doubling and budget logic a production value of
 60 does, only faster — the same injectable-delay seam `--now` already
 gives `tests/quota` (ENS-GSP-QUOTA-001 FR-001), read here from an env
 var instead because the delay is `gsp`'s own sleep, not a platform's
 stated reset.
-*Acceptance:* a fixture with `GSP_NOTRUN_DELAY_BASE=1` and
-`GSP_NOTRUN_DELAY_RETRIES=3` asserts the three delays taken are 1s, 2s,
+*Acceptance:* a fixture with `GSP_NOTRUN_BACKOFF_BASE=1` and
+`GSP_NOTRUN_BACKOFF_RETRIES=3` asserts the three delays taken are 1s, 2s,
 4s in order. A second fixture with the same base and
-`GSP_NOTRUN_DELAY_BUDGET=5` asserts only two delayed re-runs happen
+`GSP_NOTRUN_BACKOFF_BUDGET=5` asserts only two delayed re-runs happen
 (1s + 2s = 3s spent; the third attempt's 4s would exceed the 5s budget
 remaining) and the round then resolves NOT_RUN and exits code 5, never
-a truncated third wait. A third fixture asserts `GSP_NOTRUN_DELAY_BASE`
-and `GSP_NOTRUN_DELAY_BUDGET` unset read as 60 and 1800 respectively.
+a truncated third wait. A third fixture asserts `GSP_NOTRUN_BACKOFF_BASE`
+and `GSP_NOTRUN_BACKOFF_BUDGET` unset read as 60 and 1800 respectively.
 
 ## 5. Non-goals
 
@@ -1973,8 +1974,8 @@ class, never a redefinition of either. No retry of any kind for `auth`,
 exhaustion under any `GSP_WAIT_MAX` value (FR-037) — a rejected
 credential, an unclassified refusal, and the two classes FR-022
 already clears with a fresh session stay exactly as retryable, or not,
-as they are today. No automatic raise of `GSP_NOTRUN_DELAY_RETRIES`,
-`GSP_NOTRUN_DELAY_BASE` or `GSP_NOTRUN_DELAY_BUDGET` — all three are
+as they are today. No automatic raise of `GSP_NOTRUN_BACKOFF_RETRIES`,
+`GSP_NOTRUN_BACKOFF_BASE` or `GSP_NOTRUN_BACKOFF_BUDGET` — all three are
 read once per round and nothing in this unit decides on its own that a
 chain deserves a bigger budget than an operator gave it. No change to
 FR-021's sentinel, FR-024's unified NOT_RUN disposition, or FR-025's
@@ -2182,7 +2183,7 @@ This specification is satisfied when:
     each replace that line with FR-034's own outcome text, and clear
     leaves it printed as today (FR-034).
 25. A `timeout` or `transient` NOT_RUN exhaustion with
-    `GSP_NOTRUN_DELAY_RETRIES` non-zero takes a delayed re-run instead
+    `GSP_NOTRUN_BACKOFF_RETRIES` non-zero takes a delayed re-run instead
     of FR-025's code-5 exit, waiting the growing, budget-bounded delay
     FR-039 computes; with it unset or `0`, the chain exits exactly as
     it does on `main` (FR-035, FR-039).
@@ -2190,11 +2191,11 @@ This specification is satisfied when:
     never calls `next_round` (FR-036).
 27. `auth`, `fail`, `context`, `action_limit` and a `quota` exhaustion
     under any `GSP_WAIT_MAX` value never take the delayed path,
-    whatever `GSP_NOTRUN_DELAY_RETRIES` is set to (FR-037).
+    whatever `GSP_NOTRUN_BACKOFF_RETRIES` is set to (FR-037).
 28. Every delayed re-run writes exactly one `notrun-delay`/`retry`
     `incidents.log` row naming its own attempt number and delay,
     through the existing `incident()` helper (FR-038).
-29. `GSP_NOTRUN_DELAY_BASE` and `GSP_NOTRUN_DELAY_BUDGET` default to 60
+29. `GSP_NOTRUN_BACKOFF_BASE` and `GSP_NOTRUN_BACKOFF_BUDGET` default to 60
     and 1800 respectively when unset, and spending the budget resolves
     NOT_RUN and exits code 5 rather than taking a truncated wait
     (FR-039).

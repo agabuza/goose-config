@@ -1,5 +1,5 @@
 id: OD-GSP-CONT-001-008
-title: Size GSP_NOTRUN_DELAY_BASE at 60s and GSP_NOTRUN_DELAY_BUDGET at
+title: Size GSP_NOTRUN_BACKOFF_BASE at 60s and GSP_NOTRUN_BACKOFF_BUDGET at
   1800s; both provisional, no incident-backed sizing yet
 status: proposed
 decided_by: drafter (interim default, not yet put to the owner)
@@ -26,10 +26,10 @@ exist yet, the same role OD-GSP-CONT-001-005 and OD-GSP-CONT-001-007
 already play for `GSP_NOTRUN_RETRIES`, `GSP_CASE_CHURN_CAP` and
 `GSP_CASE_SCOPED_DIFF_LIMIT`.
 
-`GSP_NOTRUN_DELAY_BASE` defaults to **60 seconds**: a provider outage
+`GSP_NOTRUN_BACKOFF_BASE` defaults to **60 seconds**: a provider outage
 short enough to matter at all is unlikely to clear in under a minute,
 and 60s is small enough that three doublings (60/120/240) still land
-well inside a half-hour budget. `GSP_NOTRUN_DELAY_BUDGET` defaults to
+well inside a half-hour budget. `GSP_NOTRUN_BACKOFF_BUDGET` defaults to
 **1800 seconds** — not a fresh guess, but `GSP_WAIT_MAX`'s own existing
 default (§2), reused on the reasoning that an operator who already
 accepted a 30-minute park for a known quota reset is accepting the same
@@ -42,7 +42,7 @@ rounds) or `GSP_NOTRUN_RETRIES` (OD-GSP-CONT-001-005) does. Issue
 outage lasts), and a rate cannot size a backoff schedule on its own.
 
 **The measurement that must exist first.** Once §4.9 ships and
-`GSP_NOTRUN_DELAY_RETRIES` is set to a non-zero value by at least one
+`GSP_NOTRUN_BACKOFF_RETRIES` is set to a non-zero value by at least one
 operator, FR-038's own `notrun-delay` incident rows are the record: how
 many of the first 20 PRs that take at least one delayed re-run clear on
 attempt 1 (60s) versus need the budget's later doublings, and how often
