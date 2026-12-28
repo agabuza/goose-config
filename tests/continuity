@@ -174,6 +174,14 @@ case $gcls in
                 exit 1 ;;
       transient) printf 'Ran into this error: server_is_overloaded\n'
                 exit 1 ;;
+      # ENS-GSP-CONT-001 FR-037's seventh fixture asks for the brief's
+      # own "stream lost" wording specifically - `connection closed`,
+      # the other end of classify_out's `transient` set - rather than
+      # the overload phrase the arm above emits. Same class, different
+      # sentence, which is the whole point of the case.
+      transient_closed)
+                printf 'Ran into this error: connection closed\n'
+                exit 1 ;;
       context)  printf 'Ran into this error: context_length_exceeded\n'
                 exit 1 ;;
       auth)     printf 'Ran into this error: invalid_api_key\n'; exit 1 ;;
@@ -4075,6 +4083,329 @@ $(tail -25 "$c33d/out")"; ok
 [[ $(grantcount "$c33d") -eq 0 ]] \
   || fail "FR-033 specloop logged a refused grant"; ok
 unset GH_FILES
+
+# =====================================================================
+# §4.9 a delayed re-run after a transient outage (v1.0.29):
+# FR-035 - FR-039
+# ---------------------------------------------------------------------
+# Every case below drives the REAL `gsp review` or `gsp fix` arm over
+# the same fixture repository, the same `goose` shim and the same
+# `clsenv` (one rung, no same-rung retry, so one shim invocation is one
+# FR-022 attempt) that §4.6's cases above use.
+#
+# The wait is driven through FR-039's own named seam and nowhere else:
+# GSP_NOTRUN_BACKOFF_BASE=1 runs the identical doubling, budget
+# arithmetic and incident rows a production base of 60 runs, only seven
+# seconds of it instead of seven minutes. No test-only sleep seam was
+# added to bin/gsp for these cases.
+
+# nbrows <cache> : FR-038's own rows, one "<subject>|<detail>" per line.
+nbrows() {
+  [[ -r "$1/incidents.log" ]] || return 0
+  awk -F'\t' '$3 == "notrun-delay" && $5 == "retry" {print $4 "|" $6}' \
+    "$1/incidents.log"
+}
+# nbenv <cache> <args...> : clsenv with FR-039's base at one second.
+nbenv() { GSP_NOTRUN_BACKOFF_BASE=1 clsenv "$@"; }
+# nblib <fn> <args...> : one of the four helpers, called directly out of
+# bin/gsp's own prologue - the $L21 idiom FR-021's cases above use,
+# because the assertions here are on RETURN VALUES and on variables no
+# subcommand prints.
+nblib() {
+  local f=$1; shift
+  bash -c 'lib=$1; fn=$2; shift 2; source "$lib"; "$fn" "$@"' \
+    _ "$L21" "$f" "$@"
+}
+
+# --- FR-035: off by default; on, one bounded delayed re-run ----------
+# Acceptance 1 and 2: GSP_NOTRUN_BACKOFF_RETRIES unset, then explicitly
+# 0, each against a `timeout`-classed exhaustion. Both must resolve
+# NOT_RUN and exit FR-025's 5 on the first exhaustion after FR-022's own
+# retries, unchanged from `main`.
+for _nboff in unset zero; do
+  c35="$K/c-fr035-$_nboff"; newcache "$c35"
+  rc=0
+  if [[ $_nboff == zero ]]; then
+    GOOSE_CLASS=timeout GSP_NOTRUN_BACKOFF_RETRIES=0 \
+      clsenv "$c35" review 7 >"$c35/out" 2>&1 || rc=$?
+  else
+    GOOSE_CLASS=timeout clsenv "$c35" review 7 >"$c35/out" 2>&1 || rc=$?
+  fi
+  [[ $rc -eq 5 ]] \
+    || fail "FR-035 ($_nboff) exited $rc, want FR-025's unchanged 5"
+  [[ $(attempts "$c35/out") -eq 2 ]] \
+    || fail "FR-035 ($_nboff) made $(attempts "$c35/out") attempts, want the
+1 + GSP_NOTRUN_RETRIES FR-022 alone gives"
+  [[ -z $(nbrows "$c35") ]] \
+    || fail "FR-035 ($_nboff) took a delayed re-run: $(nbrows "$c35")"
+  grep -q 'is NOT_RUN:' "$c35/out" \
+    || fail "FR-035 ($_nboff) the round was not NOT_RUN"
+done; unset _nboff; ok
+
+# Acceptance 3: two retries allowed, a ladder that exhausts `timeout`
+# through FR-022's own retries on attempts 1-2 and answers on attempt 3.
+# Exactly one delayed re-run's wait is taken, between attempts 2 and 3.
+c35c="$K/c-fr035-on"; newcache "$c35c"
+nb_t0=$(date +%s)
+GOOSE_CLASS_SEQ="timeout timeout ok" GOOSE_CLASS_N="$c35c/n" \
+  GSP_NOTRUN_BACKOFF_RETRIES=2 \
+  nbenv "$c35c" review 7 >"$c35c/out" 2>&1 \
+  || fail "FR-035 the recovered round failed: $(tail -20 "$c35c/out")"
+nb_el=$(( $(date +%s) - nb_t0 ))
+[[ $(attempts "$c35c/out") -eq 3 ]] \
+  || fail "FR-035 want 3 attempts (FR-022's 2, then one delayed), got \
+$(attempts "$c35c/out")"; ok
+[[ -r "$c35c/pr7-round1.md" ]] \
+  || fail "FR-035 the delayed re-run resolved no VERDICT"; ok
+grep -q 'is NOT_RUN:' "$c35c/out" \
+  && fail "FR-035 a recovered round still took the NOT_RUN disposition"; ok
+# FR-035: the shared `.failed.log` the first exhaustion renamed is still
+# the one path on disk - the hook copies nothing of its own, and what
+# records the earlier attempt is FR-038's row, not a kept trace.
+[[ -r "$c35c/pr7-round1.failed.log" ]] \
+  || fail "FR-035 the shared .failed.log was removed by the re-run"; ok
+[[ $(nbrows "$c35c" | grep -c .) -eq 1 ]] \
+  || fail "FR-035 want exactly one delayed re-run, got: $(nbrows "$c35c")"; ok
+(( nb_el >= 1 )) \
+  || fail "FR-035 the delayed re-run waited no time at all"; ok
+# The re-run shares the round's ONE capture path: nothing of its own is
+# copied aside, and the shared `.failed.log` is the one the first
+# exhaustion already renamed.
+compgen -G "$c35c/pr7-round1*attempt*" >/dev/null \
+  && fail "FR-035 the hook kept a per-attempt trace of its own"; ok
+
+# --- FR-036: a delayed re-run is never a round of FR-010's cap -------
+# The counter itself - `case_rounds_done`, which every cap check reads
+# the total through - against a one-attempt VERDICT fixture built on the
+# same harness and the same cap. A round that needed a delayed re-run
+# and one that cleared first time must read the same total.
+c36="$K/c-fr036"; newcache "$c36"
+clsenv "$c36" review 7 >"$c36/out" 2>&1 \
+  || fail "FR-036 the one-attempt fixture failed: $(tail -20 "$c36/out")"
+[[ $(attempts "$c36/out") -eq 1 ]] \
+  || fail "FR-036 the one-attempt fixture made \
+$(attempts "$c36/out") attempts"; ok
+nbtotal() {
+  PATH="$K/bin:$PATH" GH_FAIL=1 GSP_CACHE="$1" \
+    bash -c 'source "$1"; case_rounds_done 7' _ "$L21" 2>/dev/null
+}
+[[ $(nbtotal "$c35c") == "$(nbtotal "$c36")" ]] \
+  || fail "FR-036 the delayed re-run moved the round total: \
+$(nbtotal "$c35c") vs $(nbtotal "$c36")"; ok
+[[ $(nbtotal "$c35c") == 1 ]] \
+  || fail "FR-036 the three-attempt round counts $(nbtotal "$c35c") rounds"; ok
+compgen -G "$c35c/pr7-round2.*" >/dev/null \
+  && fail "FR-036 a delayed re-run reserved a second round number"; ok
+# ...and structurally: the hook holds no round reservation and no cap
+# read of its own, so there is no second counter to drift from the one.
+_nb=$(awk '/^notrun_backoff_take\(\) \{/,/^\}/' "$repo/bin/gsp")
+[[ -n $_nb ]] || fail "FR-036 bin/gsp has no notrun_backoff_take helper"; ok
+grep -qE 'next_round|case_round_cap|case_rounds_done' <<<"$_nb" \
+  && fail "FR-036 the delayed re-run reserves a round of its own"; ok
+unset _nb
+# The round number is resolved ONCE for the whole invocation, however
+# many delayed attempts it spends - the single "review round N ->" line.
+[[ $(grep -c 'review round 1 ->' "$c35c/out") -eq 1 ]] \
+  || fail "FR-036 the round number was resolved more than once"; ok
+
+# --- FR-037: only `timeout` and `transient`, on any setting ----------
+# The predicate first, over every class classify_out can name plus the
+# `local` sentinel's own word and `ok`: the table IS the requirement.
+for _c in timeout transient; do
+  nblib notrun_backoff_eligible "$_c" \
+    || fail "FR-037 $_c is not eligible for a delayed re-run"
+done; unset _c; ok
+for _c in quota auth fail context action_limit local ok; do
+  nblib notrun_backoff_eligible "$_c" \
+    && fail "FR-037 $_c was granted a delayed re-run"
+done; unset _c; ok
+
+# The six excluded classes, each through the REAL arm with three delayed
+# retries allowed. `quota` carries GSP_WAIT_MAX=0 - the bare
+# `review`/`fix` default - because §4.9 adds no second wait to the one
+# class that already has its own (§3), whatever that budget says.
+for _c in auth fail local context action_limit quota; do
+  c37="$K/c-fr037-$_c"; newcache "$c37"
+  rc=0
+  GOOSE_CLASS="$_c" GSP_NOTRUN_BACKOFF_RETRIES=3 GSP_WAIT_MAX=0 \
+    nbenv "$c37" review 7 >"$c37/out" 2>&1 || rc=$?
+  [[ $rc -eq 5 ]] \
+    || fail "FR-037 $_c exited $rc, want the unchanged FR-025 5: \
+$(tail -20 "$c37/out")"
+  # An absent row is an absent wait: FR-038's row is written immediately
+  # BEFORE the sleep and is only ever paired with one, so no row at all
+  # means the delayed path was never entered.
+  [[ -z $(nbrows "$c37") ]] \
+    || fail "FR-037 $_c took a delayed re-run: $(nbrows "$c37")"
+  grep -q 'is NOT_RUN:' "$c37/out" \
+    || fail "FR-037 $_c did not resolve NOT_RUN: $(tail -20 "$c37/out")"
+done; unset _c; ok
+
+# The seventh: a `transient` exhaustion carrying the brief's own
+# "connection closed" wording takes the delayed path identically to the
+# `timeout` fixture above - one re-run, then a verdict.
+c37t="$K/c-fr037-transient"; newcache "$c37t"
+GOOSE_CLASS_SEQ="transient_closed transient_closed ok" \
+  GOOSE_CLASS_N="$c37t/n" GSP_NOTRUN_BACKOFF_RETRIES=2 \
+  nbenv "$c37t" review 7 >"$c37t/out" 2>&1 \
+  || fail "FR-037 the transient round failed: $(tail -20 "$c37t/out")"
+[[ $(attempts "$c37t/out") -eq 3 ]] \
+  || fail "FR-037 transient made $(attempts "$c37t/out") attempts, want 3"; ok
+[[ $(nbrows "$c37t") == "review pr#7 round 1|attempt=1 delay=1s class=transient" ]] \
+  || fail "FR-037 the transient row: $(nbrows "$c37t")"; ok
+[[ -r "$c37t/pr7-round1.md" ]] \
+  || fail "FR-037 the transient re-run resolved no verdict"; ok
+
+# --- FR-038: one incidents.log row per delayed ATTEMPT ---------------
+# The three-attempt fixture's single row, in full.
+[[ $(nbrows "$c35c") == "review pr#7 round 1|attempt=1 delay=1s class=timeout" ]] \
+  || fail "FR-038 the row is not the stated shape: $(nbrows "$c35c")"; ok
+# No new log file and no new row shape: incidents.log's own twelve
+# columns, written through the one existing helper from one place.
+[[ $(awk -F'\t' '$3 == "notrun-delay" {print NF}' "$c35c/incidents.log") \
+   == 12 ]] \
+  || fail "FR-038 the notrun-delay row is not a 12-column incident row"; ok
+[[ $(grep -c '^ *incident notrun-delay ' "$repo/bin/gsp") -eq 1 ]] \
+  || fail "FR-038 the row is written from more than one place"; ok
+_nb=$(awk '/^notrun_backoff_take\(\) \{/,/^\}/' "$repo/bin/gsp")
+grep -q 'incidents.log' <<<"$_nb" \
+  && fail "FR-038 the hook writes to a log of its own"; ok
+unset _nb
+# `gsp incidents` counts the kind per occurrence, exactly as it counts
+# `refusal` and `round-cap`: three attempts, three rows.
+_ir=$(gspq "$c35c" incidents recent 50 2>&1) || true
+grep -q 'notrun-delay' <<<"$_ir" \
+  || fail "FR-038 the row does not render in gsp incidents: $_ir"; ok
+unset _ir
+
+# Three delayed attempts, every one `timeout`-classed, inside the
+# default 1800s budget: three rows, one per ATTEMPT and not one per
+# invocation, each naming its own growing delay and the same PR and
+# round. This is also FR-039's first acceptance - the 1s, 2s, 4s order.
+c38="$K/c-fr038"; newcache "$c38"
+rc=0
+nb_t0=$(date +%s)
+GOOSE_CLASS=timeout GSP_NOTRUN_BACKOFF_RETRIES=3 \
+  nbenv "$c38" review 7 >"$c38/out" 2>&1 || rc=$?
+nb_el=$(( $(date +%s) - nb_t0 ))
+[[ $rc -eq 5 ]] || fail "FR-038 the spent-retries exit was $rc, want 5"; ok
+_want='review pr#7 round 1|attempt=1 delay=1s class=timeout
+review pr#7 round 1|attempt=2 delay=2s class=timeout
+review pr#7 round 1|attempt=3 delay=4s class=timeout'
+[[ $(nbrows "$c38") == "$_want" ]] \
+  || fail "FR-038/FR-039 the rows are not attempt 1/2/3 at 1s, 2s, 4s: \
+$(nbrows "$c38")"; ok
+unset _want
+(( nb_el >= 7 )) \
+  || fail "FR-039 the three delays summed to ${nb_el}s, not the 7s owed"; ok
+[[ $(attempts "$c38/out") -eq 8 ]] \
+  || fail "FR-038 want 4 x (1 + GSP_NOTRUN_RETRIES) attempts, got \
+$(attempts "$c38/out")"; ok
+# Still one round, still NOT_RUN, still FR-025's own exit (FR-036).
+[[ $(nbtotal "$c38") == 0 ]] \
+  || fail "FR-038 three delayed attempts counted $(nbtotal "$c38") rounds"; ok
+
+# --- FR-039: a growing delay, bounded by a total budget --------------
+# The doubling itself, read off the function rather than off a clock, at
+# the production base of 60 no fixture here ever waits.
+[[ "$(nblib notrun_backoff_delay 1 60) $(nblib notrun_backoff_delay 2 60) \
+$(nblib notrun_backoff_delay 3 60) $(nblib notrun_backoff_delay 4 60)" \
+   == "60 120 240 480" ]] \
+  || fail "FR-039 base 60 does not double as 60/120/240/480"; ok
+[[ "$(nblib notrun_backoff_delay 1 1) $(nblib notrun_backoff_delay 2 1) \
+$(nblib notrun_backoff_delay 3 1)" == "1 2 4" ]] \
+  || fail "FR-039 base 1 does not double as 1/2/4"; ok
+# The three knobs' own defaults, read once per round.
+[[ $(bash -c 'source "$1"; notrun_backoff_init
+      printf "%s %s %s\n" "$NB_RETRIES" "$NB_BASE" "$NB_BUDGET"' _ "$L21") \
+   == "0 60 1800" ]] \
+  || fail "FR-039 the unset defaults are not 0, 60 and 1800"; ok
+for _v in GSP_NOTRUN_BACKOFF_RETRIES GSP_NOTRUN_BACKOFF_BASE \
+          GSP_NOTRUN_BACKOFF_BUDGET; do
+  env "$_v=nope" bash -c 'source "$1"; notrun_backoff_init' _ "$L21" \
+    >/dev/null 2>&1 && fail "FR-039 $_v accepted a non-integer"
+done; unset _v; ok
+
+# The budget: base 1, three retries allowed, 5 seconds to spend between
+# them. The first two delays fit (1 + 2 = 3); the third would need 4s
+# against the 2s left, so it is not attempted AT ALL - never truncated
+# to the 2s remaining - and the round resolves NOT_RUN through FR-025's
+# own 5, exactly as it would with the feature off.
+c39="$K/c-fr039"; newcache "$c39"
+rc=0
+nb_t0=$(date +%s)
+GOOSE_CLASS=timeout GSP_NOTRUN_BACKOFF_RETRIES=3 \
+  GSP_NOTRUN_BACKOFF_BUDGET=5 \
+  nbenv "$c39" review 7 >"$c39/out" 2>&1 || rc=$?
+nb_el=$(( $(date +%s) - nb_t0 ))
+[[ $rc -eq 5 ]] || fail "FR-039 the spent-budget exit was $rc, want 5"; ok
+[[ $(nbrows "$c39" | grep -c .) -eq 2 ]] \
+  || fail "FR-039 want two delayed re-runs inside a 5s budget, got: \
+$(nbrows "$c39")"; ok
+[[ $(nbrows "$c39") != *delay=4s* ]] \
+  || fail "FR-039 the third delay was taken past the budget"; ok
+[[ $(nbrows "$c39") != *delay=2s*delay=2s* ]] \
+  || fail "FR-039 a truncated wait was written as a second 2s delay"; ok
+grep -q 'only 2s of GSP_NOTRUN_BACKOFF_BUDGET=5s is left' "$c39/out" \
+  || fail "FR-039 the stop does not name the budget it ran out of: \
+$(tail -20 "$c39/out")"; ok
+(( nb_el >= 3 )) \
+  || fail "FR-039 the two delays summed to ${nb_el}s, not the 3s owed"; ok
+grep -q 'is NOT_RUN:' "$c39/out" \
+  || fail "FR-039 the spent budget did not resolve NOT_RUN"; ok
+
+# --- §4.9: the two call sites, and only the two ----------------------
+# `fix)` is the second, driven through the real arm: the four helpers
+# are shared, so the eligibility, the doubling, the budget and the row
+# cannot differ between the arms - this proves `fix)` reaches them, with
+# its own role word and its own round number in the subject.
+c39f="$K/c-fr049-fix"; newcache "$c39f"
+cp "$c8/pr7-round9.md" "$c39f/"
+GOOSE_CLASS_SEQ="timeout timeout ok" GOOSE_CLASS_N="$c39f/n" \
+  GSP_NOTRUN_BACKOFF_RETRIES=2 \
+  nbenv "$c39f" fix 7 "$c39f/pr7-round9.md" >"$c39f/out" 2>&1 \
+  || fail "FR-035 the fix delayed re-run failed: $(tail -20 "$c39f/out")"
+[[ $(attempts "$c39f/out") -eq 3 ]] \
+  || fail "FR-035 fix made $(attempts "$c39f/out") attempts, want 3"; ok
+[[ $(nbrows "$c39f") == "fix pr#7 round 9|attempt=1 delay=1s class=timeout" ]] \
+  || fail "FR-038 the fix row: $(nbrows "$c39f")"; ok
+
+# §3/§4.9: `loop`, `specloop` and `build` gain no call of their own -
+# each inherits the delayed re-run by driving `review`/`fix`, which gate
+# themselves, the same pattern FR-010's lane gate already follows.
+[[ $(grep -c '^ *notrun_backoff_init$' "$repo/bin/gsp") -eq 2 ]] \
+  || fail "§4.9 the delayed re-run is not initialised at exactly two sites"; ok
+[[ $(grep -c '^ *notrun_backoff_take ' "$repo/bin/gsp") -eq 2 ]] \
+  || fail "§4.9 notrun_backoff_take is not called from exactly two sites"; ok
+for _a in loop specloop build build-pr; do
+  _b=$(awk -v a="^$_a\\\\)\$" 'BEGIN{p=0} $0 ~ a {p=1; next}
+       p && /^[a-z"][a-z|"-]*\)$/ {exit} p {print}' "$repo/bin/gsp")
+  [[ -n $_b ]] || fail "§4.9 bin/gsp has no $_a) arm to read"
+  grep -q 'notrun_backoff' <<<"$_b" \
+    && fail "§4.9 $_a) gained a delayed-re-run call of its own"
+done; unset _a _b; ok
+# The hook sits strictly BELOW the one next_round call in `review)`, for
+# the reason FR-022's own loop does: a re-run that re-derived the round
+# number would be a new round, which is exactly what FR-036 forbids.
+_rv=$(awk 'BEGIN{p=0} /^review\)$/{p=1; next}
+      p && /^[a-z"][a-z|"-]*\)$/ {exit} p {print}' "$repo/bin/gsp")
+[[ $(awk '/r=\$\(next_round/{n=NR} /^ *notrun_backoff_init$/{
+      if (n && NR > n) c++ } END{print c+0}' <<<"$_rv") -eq 1 ]] \
+  || fail "§4.9 the delayed re-run is not strictly below next_round"; ok
+unset _rv
+
+# The three knobs are in `gsp --help`'s env block, beside
+# GSP_NOTRUN_RETRIES, and both provisional defaults name their record.
+H49=$(gspq "$K/c-fr039" help 2>/dev/null) || fail "§4.9 gsp help failed"
+for _v in GSP_NOTRUN_BACKOFF_RETRIES GSP_NOTRUN_BACKOFF_BASE \
+          GSP_NOTRUN_BACKOFF_BUDGET; do
+  grep -q "$_v" <<<"$H49" || fail "§4.9 gsp help omits $_v"
+done; unset _v; ok
+grep -q 'OD-GSP-CONT-001-008' <<<"$H49" \
+  || fail "§4.9 gsp help does not call the two defaults provisional"; ok
+grep -q 'GSP_NOTRUN_BACKOFF_RETRIES' <<<"$H49" \
+  || fail "§4.9 exit 5's own entry does not point at the knob"; ok
+unset H49
 
 # --- the acceptance conditions this suite can check itself (§7) ------
 # 6. every recipe this unit touches moved its version off main's value
