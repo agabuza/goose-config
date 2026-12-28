@@ -162,6 +162,14 @@ fi
 # the ladder stops before the capture is ever parsed.
 echo "goose is ready"
 echo "reading the diff"
+# §8.8/FR-047: the class `classify_out` files this rung under is read off
+# the output, so a case that needs a NAMED class - `auth`, `quota` - asks
+# for it here. `timeout` needs no text at all: SK_GOOSE_EXIT=124 is what
+# `timeout` itself returns and the status decides that one before any
+# text rule (bin/gsp classify_out).
+if [[ -n ${SK_GOOSE_ERR:-} ]]; then
+  echo "Ran into this error: $SK_GOOSE_ERR"
+fi
 if [[ -n ${SK_ENVELOPE:-} && -r ${SK_ENVELOPE:-} ]]; then
   cat "$SK_ENVELOPE"
 fi
@@ -1912,6 +1920,12 @@ $(tail -5 "$_SKCJ/err")"; ok
 cat > "$SK/bin/gsp-shim" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${SK_SELF_CALLS:-/dev/null}"
+# §8.8/FR-046: what `skeptic_gate` handed DOWN to the `gsp skeptic`
+# invocation. Written verbatim so a case can compare it, byte for byte,
+# against the block the same cached log gives a review round.
+if [[ -n ${SK_SELF_GATES:-} ]]; then
+  printf '%s' "${GSP_SKEPTIC_GATES-}" > "$SK_SELF_GATES"
+fi
 # The brief this resolution writes shows the marker backtick-quoted, so
 # a writer that copies that line verbatim wraps the id too. A case asks
 # for either shape through SK_FIX_EXC_WRAP.
@@ -5181,6 +5195,394 @@ areas = re.findall(r'"([^"]+)"', block)
 assert areas == enum, (areas, enum)
 PY
 ok
+# =====================================================================
+# §8.8 / issue #364: the gate it does not run, and the wall clock
+# ---------------------------------------------------------------------
+# FR-045: the recipe states it does not run the gate or the suite
+# ---------------------------------------------------------------------
+grep -qF 'bash tests/run' <<<"$SKINST" \
+  || fail "FR-045 the instructions never name 'bash tests/run' - the
+command PR #347's log shows the role setting out to run (§2.9)"; ok
+grep -qi 'do not run the gate' <<<"$SKINST" \
+  || fail "FR-045 the instructions never state the role does not run
+the gate"; ok
+# Where the sentence sits, and what it names. FR-045 is an addition to
+# the existing "WHAT YOU ARE NOT" list, not a second paragraph competing
+# with it from somewhere else in the file.
+python3 - "$SKRCP" <<'PY' \
+  || fail "FR-045 the gate sentence is misplaced or incomplete (above)"
+import sys
+import yaml
+inst = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))["instructions"]
+paras = inst.split("\n\n")
+wyan = [i for i, p in enumerate(paras) if "WHAT YOU ARE NOT" in p]
+gate = [i for i, p in enumerate(paras) if "tests/run" in p]
+assert len(wyan) == 1, "WHAT YOU ARE NOT appears %d times" % len(wyan)
+assert len(gate) == 1, "the gate sentence appears %d times" % len(gate)
+# Inside that paragraph, or immediately beside it.
+assert abs(gate[0] - wyan[0]) <= 1, (
+    "the gate sentence is %d paragraphs from WHAT YOU ARE NOT"
+    % abs(gate[0] - wyan[0]))
+# The reviewer's own mechanical checks, named, because re-deriving them
+# is the other half of what #347 spent its clock on.
+g = paras[gate[0]]
+for w in ("line", "YAML", "execute bits", "suite"):
+    assert w in g, "the paragraph never names '%s'" % w
+PY
+ok
+# H-03: the version is bumped. Measured against `main` where that ref is
+# in this checkout, and against the branch's own resolved base
+# otherwise; a checkout with neither states that rather than failing on
+# a base it cannot read.
+SK364_BASE=""
+for _r in origin/main main "$SKBASE"; do
+  [[ -n $_r ]] || continue
+  if git -C "$repo" cat-file -e "$_r:recipes/skeptic.yaml" 2>/dev/null
+  then SK364_BASE=$_r; break; fi
+done
+unset _r
+if [[ -n $SK364_BASE ]]; then
+  git -C "$repo" show "$SK364_BASE:recipes/skeptic.yaml" \
+    > "$SK/recipe-base.yaml"
+  python3 - "$SKRCP" "$SK/recipe-base.yaml" <<'PY' \
+    || fail "FR-045 recipes/skeptic.yaml's version is not bumped (H-03)"
+import sys
+import yaml
+
+
+def ver(path):
+    raw = yaml.safe_load(open(path, encoding="utf-8"))["version"]
+    return tuple(int(x) for x in str(raw).split("."))
+
+
+assert ver(sys.argv[1]) > ver(sys.argv[2]), "%r is not above %r" % (
+    ver(sys.argv[1]), ver(sys.argv[2]))
+PY
+fi
+ok
+
+# ---------------------------------------------------------------------
+# FR-046: the gate result is handed down, never established here
+# ---------------------------------------------------------------------
+# 1. FR-015's own shape, and a default this document owns.
+python3 - "$SKRCP" "$repo/recipes/pr-review.yaml" <<'PY' \
+  || fail "FR-046 the gates parameter is wrong (see the line above)"
+import sys
+import yaml
+sk = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+rv = yaml.safe_load(open(sys.argv[2], encoding="utf-8"))
+g = [p for p in sk["parameters"] if p["key"] == "gates"]
+assert len(g) == 1, "the recipe declares %d gates parameters" % len(g)
+g = g[0]
+r = [p for p in rv["parameters"] if p["key"] == "gates"][0]
+# The SHAPE is pr-review.yaml's, so this document adds no second one.
+assert g["input_type"] == r["input_type"], (g["input_type"],
+                                            r["input_type"])
+assert g["requirement"] == r["requirement"] == "optional", (
+    g["requirement"], r["requirement"])
+# The DEFAULT is not: FR-015's ends "establish it yourself", which is
+# exactly what FR-045 forbids this role.
+assert g["default"] == (
+    "no gate result was supplied; the review round at this head is the"
+    " evidence, and you do not establish one yourself"), repr(
+        g["default"])
+assert "establish it yourself" in r["default"], r["default"]
+assert "establish it yourself" not in g["default"], g["default"]
+PY
+ok
+# The value can only arrive through the prompt: ENS-GSP-HYG-001 FR-006
+# keeps `instructions:` static, and this recipe is on no exception list.
+python3 - "$SKRCP" <<'PY' \
+  || fail "FR-046 the prompt does not render gates below '## This run'"
+import sys
+import yaml
+d = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+head, sep, body = d["prompt"].partition("## This run")
+assert sep, "the prompt has no '## This run' heading"
+assert "{{ gates" in body, "gates is not rendered below it"
+assert "{{ gates" not in head, "gates is rendered above it"
+assert "{{" not in d["instructions"], "instructions gained a template"
+PY
+ok
+# 2. The arm establishes nothing of its own: no second read of the
+# cached log, no second `gates_ensure`, no gate command (§5.3).
+for _b in 'gates_ensure' 'gates-review-pr' 'gates_block' 'tests/run' \
+          'run_gates'; do
+  grep -q -- "$_b" "$SK/arm.txt" \
+    && fail "FR-046 the skeptic) arm names '$_b' - it is HANDED the
+result, and a second path to it is a second thing to keep in sync"
+done; unset _b; ok
+# `gates_ensure` gains no caller at all in this unit, and `gates_block`
+# stays the one reader rather than becoming two. Measured against
+# $SKBASE - the PR's OWN base - and not against `main` as the version
+# bump above is: FR-046 asks that the count be unchanged by THIS unit's
+# implementing PR, and a branch behind `main` would otherwise fail here
+# on a caller some other unit added or removed.
+if [[ -n $SKBASE ]]; then
+  _n=$(sknum "$repo/bin/gsp" 'gates_ensure')
+  git -C "$repo" show "$SKBASE:bin/gsp" > "$SK/gsp-base.txt"
+  _m=$(sknum "$SK/gsp-base.txt" 'gates_ensure')
+  [[ $_n -eq $_m ]] \
+    || fail "FR-046 bin/gsp names gates_ensure $_n times against $_m on
+$SKBASE - this unit is a consumer of that mechanism, not a second
+caller of it"
+  unset _n _m
+fi
+ok
+[[ $(sknum "$repo/bin/gsp" '^gates_block() {') -eq 1 ]] \
+  || fail "FR-046 there is more than one gates_block - the Skeptic
+consumes ENS-GSP-GATES-001's one mechanism, it does not re-build it"; ok
+# 3. In CODE mode the arm passes the block it was handed, unchanged.
+SK364_GATES='repo: fixture/skeptic
+gate list for this repo (what `gsp gates` runs here):
+  bash tests/run
+result: PASS
+the gate ran against the head under review (deadbeef)'
+printf '%s' "$SK364_GATES" > "$SK/364-gates.txt"
+SK_FILES=$(skfiles sk364code bin/tool)
+skenv "$SK/env-364-code.json" code PROCEED "$SK_CORPUS_HEAD" '[]'
+_SKG1="$SK/run-364-code"; mkdir -p "$_SKG1"
+skarm "$_SKG1" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-364-code.json" \
+  GSP_SKEPTIC_GATES="$SK364_GATES" SK_GOOSE_ARGV0="$_SKG1/goose.argv0"
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-046 the code-mode run exited $SKRC:
+$(tail -5 "$_SKG1/err")"; ok
+python3 - "$_SKG1/goose.argv0" "$SK/364-gates.txt" <<'PY' \
+  || fail "FR-046 the code-mode call did not carry the handed-down block"
+import sys
+args = open(sys.argv[1], "rb").read().split(b"\0")[:-1]
+want = open(sys.argv[2], "rb").read()
+got = [a for a in args if a.startswith(b"gates=")]
+assert len(got) == 1, "gates= was passed %d times" % len(got)
+assert got[0] == b"gates=" + want, got[0][:300]
+PY
+ok
+# 4. In SPEC mode the key is passed NOT AT ALL - even with the same
+# block in the environment - so the recipe's own default supplies the
+# value and FR-006's exact spec-mode key list is unchanged by this unit.
+SK_FILES=$(skfiles sk364spec specs/features/thing/FIX_SPECIFICATION.md)
+skenv "$SK/env-364-spec.json" spec PROCEED "$SK_CORPUS_HEAD" '[]'
+_SKG2="$SK/run-364-spec"; mkdir -p "$_SKG2"
+skarm "$_SKG2" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-364-spec.json" \
+  GSP_SKEPTIC_GATES="$SK364_GATES" SK_GOOSE_ARGV0="$_SKG2/goose.argv0"
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-046 the spec-mode run exited $SKRC:
+$(tail -5 "$_SKG2/err")"; ok
+python3 - "$_SKG2/goose.argv0" <<'PY' \
+  || fail "FR-046 the spec-mode parameter list changed (see above)"
+import sys
+args = open(sys.argv[1], "rb").read().split(b"\0")[:-1]
+keys = sorted(a.split(b"=", 1)[0].decode()
+              for a in args if b"=" in a and not a.startswith(b"-"))
+assert "gates" not in keys, "spec mode passed a gates key"
+assert keys == ["body", "constitution", "diff", "governing_spec", "head",
+                "mode", "pr", "repo", "title"], keys
+PY
+ok
+# 5. FR-022's one call site is what hands it down, and what it hands
+# down is byte-identical to what the same cached log gives a review
+# round - `gates_block`, called once more, never copied.
+_SKG3="$SK/run-364-gate"; mkdir -p "$_SKG3"
+{ printf '### commit: %s\n' "$SK_CORPUS_HEAD"
+  printf '### result: PASS\n'; } > "$_SKG3/gates-review-pr1.log"
+{ printf 'printf "%%s" "$(gates_block 1)" > "$GSP_CACHE/block.direct"\n'
+  printf '( skeptic_gate loop 1 ) || true\n'; } > "$_SKG3/snip.sh"
+env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" \
+    TMPDIR="${TMPDIR:-/tmp}" GSP_REPO=fixture/skeptic \
+    GSP_CACHE="$_SKG3" GSP_MAIN="$SK/fix/corpus" \
+    GSP_REVIEWS="$_SKG3/reviews" GSP_WORKTREES="$_SKG3/wt" \
+    GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$_SKG3/absent.db" \
+    GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+    GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 GSP_SKEPTIC=on \
+    SK_HEAD="$SK_CORPUS_HEAD" SK_GH_CALLS="$_SKG3/gh.calls" \
+    SK_GOOSE_CALLS="$_SKG3/goose.calls" SK_POSTED="$_SKG3/posted" \
+    SK_SELF_CALLS="$_SKG3/self.calls" \
+    SK_SELF_GATES="$_SKG3/handed-down" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' \
+    "$SK/bin/gsp-shim" "$SKLIBSH" "$_SKG3/snip.sh" \
+    > "$_SKG3/out" 2> "$_SKG3/err" || true
+grep -qx 'skeptic 1' "$_SKG3/self.calls" \
+  || fail "FR-046 skeptic_gate never invoked 'gsp skeptic 1':
+$(cat "$_SKG3/self.calls" 2>/dev/null)"; ok
+[[ -s "$_SKG3/handed-down" ]] \
+  || fail "FR-046 skeptic_gate handed the arm no gate result at all:
+$(tail -5 "$_SKG3/err")"; ok
+cmp -s "$_SKG3/handed-down" "$_SKG3/block.direct" \
+  || fail "FR-046 the block handed down is not the one the same cached
+log gives a review round:
+$(diff "$_SKG3/block.direct" "$_SKG3/handed-down" | head -10)"; ok
+grep -q 'result: PASS' "$_SKG3/handed-down" \
+  || fail "FR-046 the handed-down block carries no gate result:
+$(cat "$_SKG3/handed-down")"; ok
+# 6. FR-045/FR-046: the absent-log fallback is NOT a gate result. With
+# no cached log for this head `gates_block` renders ENS-GSP-GATES-001
+# FR-015's `establish it yourself` sentence - the one instruction
+# FR-045 denies this role, and the stated reason FR-046 gives it a
+# default of its own. So a block carrying that sentence is no
+# hand-down: the arm omits the key and the recipe's own default
+# supplies the value, exactly as in spec and ask mode.
+_SKG4="$SK/run-364-none"; mkdir -p "$_SKG4"
+printf 'printf "%%s" "$(gates_block 1)" > "$GSP_CACHE/block.none"\n' \
+  > "$_SKG4/snip.sh"
+env -i PATH="$SK/bin:/usr/bin:/bin" HOME="$SK/home" \
+    TMPDIR="${TMPDIR:-/tmp}" GSP_REPO=fixture/skeptic \
+    GSP_CACHE="$_SKG4" GSP_MAIN="$SK/fix/corpus" \
+    GSP_REVIEWS="$_SKG4/reviews" GSP_WORKTREES="$_SKG4/wt" \
+    GOOSE_RECIPE_PATH="$SK/recipes" GOOSE_SESSIONS_DB="$_SKG4/absent.db" \
+    GSP_SKEPTIC_LIB="$SKLIB_SRC" GSP_VERDICT_LIB="$SKVERD" \
+    GSP_QUOTA=off GSP_RETRO=0 GSP_NO_FALLBACK=1 GSP_SKEPTIC=on \
+    SK_HEAD="$SK_CORPUS_HEAD" SK_GH_CALLS="$_SKG4/gh.calls" \
+    SK_GOOSE_CALLS="$_SKG4/goose.calls" SK_POSTED="$_SKG4/posted" \
+    SK_SELF_CALLS="$_SKG4/self.calls" \
+    bash -euo pipefail -c 'source "$1"; source "$2"' \
+    "$SK/bin/gsp-shim" "$SKLIBSH" "$_SKG4/snip.sh" \
+    > "$_SKG4/out" 2> "$_SKG4/err" || true
+# The premise: with no log, the block really does carry that sentence.
+grep -qi 'establish the gate' "$_SKG4/block.none" \
+  || fail "FR-046 the absent-log block carries no 'establish the gate'
+sentence - this check's premise is gone:
+$(cat "$_SKG4/block.none" 2>/dev/null; tail -5 "$_SKG4/err")"; ok
+SK_FILES=$(skfiles sk364none bin/tool)
+skenv "$SK/env-364-none.json" code PROCEED "$SK_CORPUS_HEAD" '[]'
+_SKG5="$SK/run-364-nonearm"; mkdir -p "$_SKG5"
+skarm "$_SKG5" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-364-none.json" \
+  GSP_SKEPTIC_GATES="$(cat "$_SKG4/block.none")" \
+  SK_GOOSE_ARGV0="$_SKG5/goose.argv0"
+[[ $SKRC -eq 0 ]] \
+  || fail "FR-046 the absent-log code-mode run exited $SKRC:
+$(tail -5 "$_SKG5/err")"; ok
+python3 - "$_SKG5/goose.argv0" <<'PY' \
+  || fail "FR-045 the arm handed the Skeptic 'establish it yourself'"
+import sys
+args = open(sys.argv[1], "rb").read().split(b"\0")[:-1]
+got = [a for a in args if a.startswith(b"gates=")]
+assert not got, "gates= was passed anyway: %r" % got[0][:300]
+PY
+ok
+
+# ---------------------------------------------------------------------
+# FR-047: a wall-clock exhaustion reads apart from an invalid envelope
+# ---------------------------------------------------------------------
+# The record's own detail and the incident row's own detail, read back.
+# Column 6 is `incident`'s detail field (bin/gsp:402).
+sk364det() {   # sk364det <cache> -> the per-head record's detail
+  python3 -c 'import glob, json, sys
+p = sorted(glob.glob(sys.argv[1] + "/skeptic/pr1-*.json"))
+if not p:
+    sys.exit("no per-head record under %s" % sys.argv[1])
+sys.stdout.write(json.load(open(p[0], encoding="utf-8")).get(
+    "resolution_detail") or "")' "$1"
+}
+sk364row() {   # sk364row <cache> -> the skeptic-unavailable details
+  [[ -r "$1/incidents.log" ]] || return 0
+  awk -F'\t' '$3=="skeptic-unavailable"{print $6}' "$1/incidents.log"
+}
+sk364ans() {   # sk364ans <cache> -> the record's `answered` value
+  python3 -c 'import glob, json, sys
+p = sorted(glob.glob(sys.argv[1] + "/skeptic/pr1-*.json"))
+sys.stdout.write(json.load(open(p[0], encoding="utf-8")).get(
+    "answered") or "")' "$1"
+}
+SK_FILES=$(skfiles sk364x specs/features/thing/FIX_SPECIFICATION.md)
+skenv "$SK/env-364-x.json" spec PROCEED "$SK_CORPUS_HEAD" '[]'
+# 1. The wall clock. 124 is what `timeout` itself returns, and
+# `classify_out` files that status as `timeout` before any text rule -
+# so this is the real class, not a stub standing in for it.
+_SKT="$SK/run-364-timeout"; mkdir -p "$_SKT"
+skarm "$_SKT" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-364-x.json" \
+  SK_GOOSE_EXIT=124
+[[ $SKRC -ne 0 ]] || fail "FR-047 a spent wall clock exited 0"; ok
+awk -F'\t' '$4=="timeout"' "$_SKT/fallback.log" | grep -q . \
+  || fail "FR-047 the fixture produced no timeout-classified attempt
+row, so this case is not about a wall clock at all:
+$(cut -f3,4 "$_SKT/fallback.log" 2>/dev/null)"; ok
+_SKT_D=$(sk364det "$_SKT"); _SKT_R=$(sk364row "$_SKT")
+grep -q 'wall clock' <<<"$_SKT_D" \
+  || fail "FR-047 the record's detail does not name the wall clock:
+$_SKT_D"; ok
+grep -q 'wall clock' <<<"$_SKT_R" \
+  || fail "FR-047 the skeptic-unavailable row does not name the wall
+clock: $_SKT_R"; ok
+[[ $(sk364ans "$_SKT") == implicit-unavailable ]] \
+  || fail "FR-047 a timeout changed the answered value to
+'$(sk364ans "$_SKT")'"; ok
+# 2. A rung that refused keeps the generic text, and the two differ.
+_SKF="$SK/run-364-fail"; mkdir -p "$_SKF"
+skarm "$_SKF" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-364-x.json" \
+  SK_GOOSE_EXIT=1
+[[ $SKRC -ne 0 ]] || fail "FR-047 a fail-classed ladder exited 0"; ok
+_SKF_D=$(sk364det "$_SKF"); _SKF_R=$(sk364row "$_SKF")
+[[ $_SKF_D == "no rung produced a valid envelope" ]] \
+  || fail "FR-047 a fail-classed record's detail changed: $_SKF_D"; ok
+grep -q 'every rung spent or failed' <<<"$_SKF_R" \
+  || fail "FR-047 a fail-classed row's detail changed: $_SKF_R"; ok
+[[ $_SKT_D != "$_SKF_D" ]] \
+  || fail "FR-047 a wall clock and a refusing rung write the SAME
+record detail: $_SKT_D"; ok
+[[ $_SKT_R != "$_SKF_R" ]] \
+  || fail "FR-047 a wall clock and a refusing rung write the SAME
+incident detail: $_SKT_R"; ok
+# ... and so does an `auth`-classed one, which is the other class §2.9
+# names as bundled together with the wall clock today.
+_SKA="$SK/run-364-auth"; mkdir -p "$_SKA"
+skarm "$_SKA" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-364-x.json" \
+  SK_GOOSE_EXIT=1 SK_GOOSE_ERR=invalid_api_key
+[[ $SKRC -ne 0 ]] || fail "FR-047 an auth-classed ladder exited 0"; ok
+awk -F'\t' '$4=="auth"' "$_SKA/fallback.log" | grep -q . \
+  || fail "FR-047 the auth fixture classified
+$(cut -f4 "$_SKA/fallback.log" | tr '\n' ' '), not auth"; ok
+[[ $(sk364det "$_SKA") == "$_SKF_D" ]] \
+  || fail "FR-047 an auth-classed record's detail changed:
+$(sk364det "$_SKA")"; ok
+[[ $(sk364det "$_SKA") != "$_SKT_D" ]] \
+  || fail "FR-047 an auth-classed record reads like a wall clock"; ok
+# 3. An invalid envelope - a rung that returned 0 with unparseable
+# output - keeps its own existing text, untouched by this unit.
+_SKE="$SK/run-364-noenv"; mkdir -p "$_SKE"
+: > "$SK/env-364-empty.json"
+skarm "$_SKE" "$SK_CORPUS_HEAD" "$SK_FILES" "$SK/env-364-empty.json"
+[[ $SKRC -ne 0 ]] || fail "FR-047 an invalid envelope exited 0"; ok
+sk364row "$_SKE" | grep -qx 'no valid Skeptic envelope in the capture' \
+  || fail "FR-047 the invalid-envelope row's text changed:
+$(sk364row "$_SKE")"; ok
+sk364row "$_SKE" | grep -q 'wall clock' \
+  && fail "FR-047 an invalid envelope reads as a wall clock"; ok
+[[ $(sk364ans "$_SKE") == implicit-unavailable ]] \
+  || fail "FR-047 an invalid envelope changed the answered value"; ok
+# 4. Ask mode: the same distinction, with no record and no `$pr` - the
+# branch reads the correlation pair, never the variable that is unbound
+# at the point an ask is asked (FR-043).
+SK_ENVELOPE="$SK/env-364-x.json"
+SK_GOOSE_EXIT=124 skaskrun 364-ask-timeout skeptic --ask "a brief" \
+  || true
+[[ $SKRC -ne 0 ]] || fail "FR-047 an ask on a spent wall clock exited 0"
+ok
+sk364row "$SKC" | grep -q 'wall clock' \
+  || fail "FR-047 the ask's skeptic-unavailable row does not name the
+wall clock: $(sk364row "$SKC")"; ok
+sk364row "$SKC" | grep -q "ask=$(skaid)" \
+  || fail "FR-047 the ask's row lost its ask id:
+$(sk364row "$SKC")"; ok
+grep -q 'unbound variable' "$SKC/err" \
+  && fail "FR-047 the ask stopped on an unbound variable:
+$(tail -5 "$SKC/err")"; ok
+[[ -z $(compgen -G "$SKC/skeptic/pr1-*.json" || true) ]] \
+  || fail "FR-047 an unanswered ask wrote a per-head record"; ok
+unset SK_ENVELOPE
+# 5. No new incident kind, and nothing for the prune to learn: the
+# telemetry helper prunes `incidents.log` whole, by date, with no
+# per-kind list to extend (libexec/gsp-telemetry TSV_LOGS).
+[[ $(grep -o 'incident skeptic-[a-z-]*' "$repo/bin/gsp" | sort -u \
+     | wc -l) -eq 9 ]] \
+  || fail "FR-047 this unit changed the nine skeptic incident kinds:
+$(grep -o 'incident skeptic-[a-z-]*' "$repo/bin/gsp" | sort -u)"; ok
+grep -q '"incidents.log"' "$repo/libexec/gsp-telemetry" \
+  || fail "FR-047 the prune no longer covers incidents.log, so the
+skeptic-unavailable row this unit rewords is no longer retained"; ok
+unset -f sk364det sk364row sk364ans
+unset SK364_BASE SK364_GATES _SKT_D _SKT_R _SKF_D _SKF_R
+unset _SKG1 _SKG2 _SKG3 _SKT _SKF _SKA _SKE
+
 unset -f skaskenv skaskrun skaid skrecipe skarmtext skaover _mk _mkq
 
 # =====================================================================
