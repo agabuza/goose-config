@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.34
+**Version:** 1.0.35
 
 ## 0. Decisions
 
@@ -1565,9 +1565,9 @@ unchanged and only ever reads `checks_of`'s output. Until
 ENS-GSP-OBS-001 states this, `checks_of`'s own `UNKNOWN` bucket still
 swallows a legacy commit-status entry regardless of its `state` — so
 `fold_legacy` and its call site (`libexec/gsp-case:422-446` and
-`:488`) stay exactly as they are until that OBS-001 amendment lands,
-and are removed by the same PR that lands it — never by one before
-it.
+`:488`) stay exactly as they are until that OBS-001 amendment has
+landed on `main`, and are removed only by a PR whose branch already
+carries that landed amendment — never by one that does not.
 
 Four outcomes, from the counts' own keys:
 - A `by_conclusion` key naming `FAILURE`, `CANCELLED`, `TIMED_OUT`,
@@ -2201,4 +2201,4 @@ This specification is satisfied when:
     NOT_RUN and exits code 5 rather than taking a truncated wait
     (FR-039).
 
-**History:** see specs/changes/, newest v1.0.34
+**History:** see specs/changes/, newest v1.0.35
