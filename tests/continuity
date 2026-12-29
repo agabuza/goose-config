@@ -4251,14 +4251,16 @@ GOOSE_CLASS_SEQ="transient_closed transient_closed ok" \
   || fail "FR-037 the transient round failed: $(tail -20 "$c37t/out")"
 [[ $(attempts "$c37t/out") -eq 3 ]] \
   || fail "FR-037 transient made $(attempts "$c37t/out") attempts, want 3"; ok
-[[ $(nbrows "$c37t") == "review pr#7 round 1|attempt=1 delay=1s class=transient" ]] \
+[[ $(nbrows "$c37t") == \
+     "review pr#7 round 1|attempt=1 delay=1s class=transient" ]] \
   || fail "FR-037 the transient row: $(nbrows "$c37t")"; ok
 [[ -r "$c37t/pr7-round1.md" ]] \
   || fail "FR-037 the transient re-run resolved no verdict"; ok
 
 # --- FR-038: one incidents.log row per delayed ATTEMPT ---------------
 # The three-attempt fixture's single row, in full.
-[[ $(nbrows "$c35c") == "review pr#7 round 1|attempt=1 delay=1s class=timeout" ]] \
+[[ $(nbrows "$c35c") == \
+     "review pr#7 round 1|attempt=1 delay=1s class=timeout" ]] \
   || fail "FR-038 the row is not the stated shape: $(nbrows "$c35c")"; ok
 # No new log file and no new row shape: incidents.log's own twelve
 # columns, written through the one existing helper from one place.
