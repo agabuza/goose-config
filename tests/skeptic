@@ -5244,8 +5244,10 @@ unset _r
 if [[ -n $SK364_BASE ]]; then
   git -C "$repo" show "$SK364_BASE:recipes/skeptic.yaml" \
     > "$SK/recipe-base.yaml"
-  python3 - "$SKRCP" "$SK/recipe-base.yaml" <<'PY' \
-    || fail "FR-045 recipes/skeptic.yaml's version is not bumped (H-03)"
+  # H-03 is a question for a changed recipe; an identical one passes.
+  if ! cmp -s "$SKRCP" "$SK/recipe-base.yaml"; then
+    python3 - "$SKRCP" "$SK/recipe-base.yaml" <<'PY' \
+      || fail "FR-045 recipes/skeptic.yaml's version is not bumped (H-03)"
 import sys
 import yaml
 
@@ -5258,6 +5260,7 @@ def ver(path):
 assert ver(sys.argv[1]) > ver(sys.argv[2]), "%r is not above %r" % (
     ver(sys.argv[1]), ver(sys.argv[2]))
 PY
+  fi
 fi
 ok
 
