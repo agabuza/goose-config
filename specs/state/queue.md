@@ -7,3 +7,5 @@
 | #304 | Adopt ENS-GSP-PUB-001 (v1.0.1): ADOPT and OD-002..007 accepted | spec/public-hygiene-adoption |
 | #327 | fix(gsp): keep a finished review's verdict when goose prints to stderr | fix/verdict-post-condition-clean-stdout |
 | #381 | Implement ENS-GSP-CONT-001 FR-034: checks_of classifies a legacy commit status, checks_gate is one call into it (#336) | feat/gsp-review-loop-continuity-pr373 |
+| #393 | Amend ENS-GSP-CONT-001 FR-034: removal tied to landed state, not same PR (#336) | spec/fr034-removal-wording |
+| #395 | feat(gsp): ENS-GSP-CONT-001 FR-035–FR-039 — a delayed, bounded re-run after a transient outage (#382) | feat/gsp-review-loop-continuity-pr389 |
