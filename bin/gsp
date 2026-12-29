@@ -264,8 +264,11 @@ declare -A SUBCMD_USAGE=(
      The document in plain language, for the owner, under four headings.
      Writes $GSP_CACHE/paraphrase-<id>.md and prints that path. It posts
      nothing to the PR and it is never a review round.'
-  [build-pr]='usage: gsp build-pr <merged-spec-pr> ["focus"] [max-rounds]
-     [--round-cap <n> --round-cap-reason "<text>"]'
+  [build-pr]='usage: gsp build-pr [--spec <id>] <merged-spec-pr> ["focus"]
+     [max-rounds] [--round-cap <n> --round-cap-reason "<text>"]
+     --spec <id> selects which specification to build when the merged PR
+     changes more than one: an exact Specification ID or an exact file
+     basename, among only the specifications that PR changes.'
   [case]="usage: gsp case <pr> [--json] [--prior] [--rebuild]
      The per-PR case file: every tracked finding by stable id, with the
      status the fixer's own round comment gave it. Local and free.
@@ -5422,7 +5425,25 @@ skeptic_gate() {   # skeptic_gate <arm> <pr>
     skeptic_skip_row "$arm" "$pr"
     return 0
   fi
-  "$0" skeptic "$pr" || true
+  # ENS-GSP-SKEPTIC-001 FR-046 (issue #364). FR-022's one call site is
+  # also the one place a head's gate result is handed DOWN, because this
+  # is the only place in the lane that is both past the READY ack and
+  # inside the arm whose own review or fix round established it.
+  #
+  # `gates_block` renders that round's identical text from the identical
+  # cached log (ENS-GSP-GATES-001 FR-016/FR-031, FR-039's named
+  # consumer) - the same function, the same `$CACHE/gates-review-pr<pr>
+  # .log`, the same head. It is a READER and never a producer: it runs
+  # no gate, and FR-030's per-head establisher gains no caller anywhere
+  # in this unit, which `tests/skeptic` asserts by counting them (§4,
+  # FR-046). The `skeptic)` arm itself reads neither, which is what
+  # keeps this one mechanism one mechanism rather than two to sync.
+  #
+  # Passed per invocation rather than exported at this function's scope:
+  # the value belongs to THIS pr's call and must not reach anything else
+  # the arm runs afterwards.
+  GSP_SKEPTIC_GATES=$(gates_block "$pr" 2>/dev/null || true) \
+    "$0" skeptic "$pr" || true
   head=$(current_head "$pr" 2>/dev/null || true)
   [[ -n $head ]] || head=$(ready_ack_sha "$pr" || true)
   skeptic_resolve "$arm" "$pr" "$head"
@@ -6617,6 +6638,65 @@ governing_specs() {
     | grep -vE '^specs/(changes|state)/|/decisions/' \
     || true
 }
+# ENS-GSP-CORPUS-001 FR-012: `build-pr`'s optional `--spec <id>`, taken
+# off the argument list before the positional <merged-spec-pr>
+# ["focus"] [max-rounds] are read - the shape round_cap_args() already
+# established for this command's flags.
+build_pr_spec_arg() {   # build_pr_spec_arg "$@" -> BUILD_PR_REST
+  BUILD_PR_SPEC=''
+  BUILD_PR_REST=()
+  while (( $# )); do
+    case "$1" in
+      --spec)
+        [[ $# -ge 2 && -n ${2:-} ]] \
+          || die "--spec needs a Specification ID or a file basename"
+        BUILD_PR_SPEC="$2"; shift 2 ;;
+      *) BUILD_PR_REST+=("$1"); shift ;;
+    esac
+  done
+}
+# FR-012's matcher. The candidate list is the specifications THIS PR
+# changes and nothing else: the id is matched against their
+# Specification IDs and their file basenames, and nothing is resolved
+# from disk the way `gsp build`'s own <spec name|id|path> argument is.
+# A candidate's id is read out of the merged commit the source PR
+# produced, pinned by its sha - never off whichever commit the
+# long-lived $MAIN checkout happens to be sitting on, which need not be
+# synced to that merge at all. A candidate that commit does not carry
+# still matches by basename.
+build_pr_pick_spec() {   # build_pr_pick_spec <sha> <id> <changed>... -> <path>
+  local sha=$1 want=$2 p sid
+  shift 2
+  for p in "$@"; do
+    sid=$(git -C "$MAIN" show "$sha:$p" 2>/dev/null | spec_id_of)
+    if [[ -n $sid && $want == "$sid" ]]; then
+      printf '%s\n' "$p"; return 0
+    fi
+  done
+  for p in "$@"; do
+    if [[ $want == "${p##*/}" ]]; then
+      printf '%s\n' "$p"; return 0
+    fi
+  done
+  return 1
+}
+# FR-012: ONE refusal for both ways the selection fails - a
+# multi-specification PR given no id, and an id that matches none of
+# the specifications the PR changes - so an operator reads the same
+# candidate list and the same `--spec` form either way, rather than two
+# separately worded messages. It keeps today's "exactly one governing
+# specification" phrase verbatim, which tests/corpus asserts.
+build_pr_spec_die() {   # build_pr_spec_die <pr> <tail> <changed>...
+  local pr=$1 tail=$2
+  shift 2
+  die "PR #$pr must change exactly one governing specification
+     (records, change files, state, README and constitution excluded),
+     or select which of the specifications it changes to build with
+     --spec <id> - an exact Specification ID or an exact file basename.
+     changed:
+$(printf '%s\n' "$@" | sed 's/^/       /')
+     $tail"
+}
 # ENS-GSP-SKEPTIC-001 FR-018: the specification PR that produced a thing,
 # resolved in three ordered steps and in ONE place - `gsp build`'s
 # Skeptic stop, `gsp build-pr`'s, and §5.3's code-mode governing-spec
@@ -7317,6 +7397,43 @@ gates_prune() {   # gates_prune <root> <older-than-minutes>
   return 0
 }
 
+# FR-041/FR-042/FR-043. `tests/run` opens its own work directory with
+# `mktemp -d "${TMPDIR:-/tmp}/gsp-index-test.XXXXXX"` (tests/run:77), and
+# a run killed before its EXIT trap leaves it there: ${TMPDIR:-/tmp} was
+# measured at 92 percent or more of that filesystem's inodes six times in
+# about twelve hours (#369). ENS-GSP-PROV-001 §4.6 (FR-024 to FR-028)
+# already states the sweep for exactly that pattern, but only an operator
+# running `gsp clean` ever reached it; an unattended gate run never did.
+#
+# This is the CALL SITE and nothing else. The glob, the `.pid` liveness
+# rule, the age floor, the low-free-space behaviour that drops that floor
+# and the reporting are all that document's, read through its own
+# `sweep --test-tmp` entry point - none of it is duplicated here (FR-041).
+# A non-zero exit is the TRIGGER failing, never the gate it precedes
+# failing, so it is named in one line and the run continues, exactly as
+# gates_prune's own failure already does (FR-042).
+gates_sweep_test_tmp() {   # gates_sweep_test_tmp -> always 0
+  local rc=0
+  # FR-043. One invocation's opt-out, and nothing else: `gsp clean`'s own
+  # unconditional sweep (ENS-GSP-PROV-001 FR-026) is a different dispatch
+  # arm and does not read this.
+  [[ ${GSP_GATES_SKIP_SWEEP:-} == 1 ]] && return 0
+  if [[ -n ${CLEAN_LIB:-} && -r ${CLEAN_LIB:-} ]]; then
+    # stdout is redirected because the one caller reads this through a
+    # command substitution: the sweep reports on stderr (gsp-clean's
+    # `emit`/`keep`), but a class that printed a path on stdout would be
+    # read as part of the work directory's name. The report itself is
+    # unchanged - it lands where it always did.
+    python3 "$CLEAN_LIB" --cache "$CACHE" --repo "$REPO" \
+      sweep --test-tmp >&2 || rc=$?
+  else
+    rc=127
+  fi
+  (( rc == 0 )) || note "the gsp-index-test.* sweep exited $rc - reported," \
+    "not fatal: this gate run continues (ENS-GSP-PROV-001 §4.6)"
+  return 0
+}
+
 # FR-006's trap body. It also stops a gate still running under the
 # directory: bash defers a trap until the running foreground command
 # finishes, so run_gates waits on a BACKGROUND job and this is reached
@@ -7348,12 +7465,17 @@ gates_rm_all() {
 
 # FR-008. The pid file is what `gsp clean --gates-tmp` (FR-013) and the
 # entry prune (FR-014) read to tell a live run's directory from a leak.
-gates_workdir() {   # gates_workdir -> a fresh work dir, pid file written
+gates_workdir() {   # gates_workdir [sweep] -> fresh work dir, pid file written
   local root w
   root=$(gates_root)
   gates_check_root "$root"
   mkdir -p "$root" || die "cannot create the gate work root '$root'"
   gates_prune "$root" "${GSP_GATES_PRUNE_MINUTES:-60}"
+  # FR-041. After FR-014's prune, immediately before FR-005's own
+  # `mktemp -d`, and for run_gates' own entry alone: `gsp baseline`
+  # materialises its extraction tree through this same function (FR-008)
+  # and passes no argument, so its work directory is unchanged.
+  [[ ${1:-} == sweep ]] && gates_sweep_test_tmp
   w=$(mktemp -d "$root/g.XXXXXX") \
     || die "cannot create a gate work directory under '$root'"
   printf '%s\n' "$$" > "$w.pid"
@@ -7468,7 +7590,9 @@ run_gates() {   # run_gates <src> <label> [sha] [keep-git] [retried] [ci]
       GATE_COMMIT=$(git -C "$src" rev-parse HEAD 2>/dev/null) || GATE_COMMIT=""
       [[ -n $GATE_COMMIT ]] || GATE_COMMIT=unknown
     fi
-    work=$(gates_workdir)
+    # FR-041. `sweep` is this one entry point's own argument: run_gates
+    # triggers ENS-GSP-PROV-001's `--test-tmp` sweep, run_baseline does not.
+    work=$(gates_workdir sweep)
     gates_register "$work"
     # FR-006. Installed BEFORE the copy begins, so the removal depends on
     # neither the copy completing nor the gates passing.
@@ -10898,6 +11022,11 @@ build-pr)
   # FR-015. `round_cap_args` EXPORTS what it finds, so the `exec "$0" build`
   # below carries the raise and its reason onward without a fourth argument.
   round_cap_args "$@"; set -- "${ROUND_CAP_REST[@]+"${ROUND_CAP_REST[@]}"}"
+  # ENS-GSP-CORPUS-001 FR-012. Parsed here, beside FR-015's flag pair
+  # and before need_pr, so every positional read below is the same
+  # whether or not an id was given.
+  build_pr_spec_arg "$@"
+  set -- "${BUILD_PR_REST[@]+"${BUILD_PR_REST[@]}"}"
   need_pr "${1:-}" build-pr
   # Unattended run: a spent subscription must park and resume, not abort and
   # leave a half-built PR behind. Swapping providers is still tried first;
@@ -10921,15 +11050,41 @@ build-pr)
     || die "PR #$source_pr merged into '$source_base', but this run builds from '$base' (set GSP_SPEC_BASE=$source_base if intentional)."
   mapfile -t source_specs < <(gh pr view "$source_pr" --repo "$REPO" --json files -q '.files[].path' \
     | governing_specs)
-  (( ${#source_specs[@]} == 1 )) \
-    || die "PR #$source_pr must change exactly one governing specification \
-(records, change files, state, README and constitution excluded); \
-found ${#source_specs[@]}: ${source_specs[*]}"
-  rel=${source_specs[0]}
+  # ENS-GSP-CORPUS-001 FR-012. One changed governing specification
+  # builds exactly as it always has and needs no id; more than one needs
+  # `--spec <id>` to say which. The selection is local to this candidate
+  # list - ENS-GSP-SKEPTIC-001 FR-018's resolve_source_spec_pr answers
+  # the other direction (an already-built implementation PR -> its
+  # governing specification) and is not involved here.
+  # With no id there is nothing to match, so this half settles before
+  # the fetch below reaches the network - the order tests/corpus's
+  # two-specification case has always pinned: a PR changing more than
+  # one governing specification is refused by name here, not by a merge
+  # check it never needed to run.
+  if [[ -z $BUILD_PR_SPEC ]]; then
+    (( ${#source_specs[@]} == 1 )) \
+      || build_pr_spec_die "$source_pr" \
+           "found ${#source_specs[@]}, and no --spec <id> was given." \
+           "${source_specs[@]+"${source_specs[@]}"}"
+    rel=${source_specs[0]}
+  fi
+  # Once, and ahead of the only two reads pinned to $merge_sha - the id
+  # a candidate is matched by, just below, and the moved-path follow
+  # further down: the commit has to be in $MAIN's object store, and
+  # verified contained in origin/$base, before either reads from it.
   note "fetching origin/$base and verifying merge ${merge_sha:0:12}"
   git -C "$MAIN" fetch origin "$base" >&2
   git -C "$MAIN" merge-base --is-ancestor "$merge_sha" "origin/$base" \
-    || die "PR #$source_pr says it merged, but merge commit $merge_sha is not contained in origin/$base."
+    || die "PR #$source_pr says it merged, but merge commit $merge_sha \
+is not contained in origin/$base."
+  if [[ -n $BUILD_PR_SPEC ]]; then
+    rel=$(build_pr_pick_spec "$merge_sha" "$BUILD_PR_SPEC" \
+            "${source_specs[@]+"${source_specs[@]}"}") \
+      || build_pr_spec_die "$source_pr" \
+           "--spec $BUILD_PR_SPEC was given and matched none of them." \
+           "${source_specs[@]+"${source_specs[@]}"}"
+    note "--spec $BUILD_PR_SPEC selects $rel"
+  fi
   # A specification merged before ENS-GSP-CORPUS-001 names its old flat
   # path; follow it by the id the document states, not by the path.
   if ! git -C "$MAIN" cat-file -e "origin/$base:$rel" 2>/dev/null; then
@@ -12936,6 +13091,41 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
                                           "governing specification" \
                                           "$sk_rest_spec" \
                                           "$sk_spec_text")")
+  # FR-046 (issue #364): the gate result, in CODE MODE ONLY, and only
+  # ever the text the calling arm handed down. Nothing is read, called
+  # or re-derived here - not the cached per-head log, not the function
+  # that establishes it, not a gate command - because that result
+  # already exists once per head and a second path to it would be a
+  # second thing to keep in sync (§5.3).
+  #
+  # The key is passed NOT AT ALL otherwise: a spec-mode run has no such
+  # block (ENS-GSP-GATES-001 touches the two PR recipes and never
+  # `spec-review.yaml`), ask mode has no head, and FR-022's printed
+  # resume invocation is an operator at a terminal with no round behind
+  # it. Each takes the recipe's own default, which states the review
+  # round is the evidence and names no gate for this role to run - and
+  # which is why the spec-mode parameter list is unchanged by this unit.
+  #
+  # A fourth case takes that default too, and for the same reason the
+  # other three do: `gates_block` found NO cached log for this head and
+  # rendered `$GATES_NONE` instead - which is not a gate result at all
+  # but FR-015's instruction to establish one yourself, the single
+  # sentence FR-046 names as the reason this role carries a default of
+  # its own ("FR-015's default ends `establish it yourself` and FR-045
+  # forbids this role exactly that"). Handing that text down would tell
+  # the Skeptic to do the one thing FR-045 states it does not do, so a
+  # block carrying it is no hand-down: the key is omitted and the
+  # recipe's own default - the review round at this head is the
+  # evidence, and you do not establish one yourself - supplies the
+  # value. The test is `$GATES_NONE` itself, never a copy of its
+  # wording, so the two cannot drift (ENS-GSP-GATES-001 FR-015).
+  if [[ $sk_mode == code && -n ${GSP_SKEPTIC_GATES:-} \
+        && $GSP_SKEPTIC_GATES != *"$GATES_NONE"* ]]; then
+    sk_params+=(--params gates="$(param_bound "gate result" \
+                                    "The review round at this head
+     established it; this role establishes none of its own (FR-045)." \
+                                    "$GSP_SKEPTIC_GATES")")
+  fi
   fi
   # --- FR-033: the model call. ONE call, and no retry of this arm's
   # own (v1.3.0-v1.3.6, OD-GSP-SKEPTIC-001-032).
@@ -13020,6 +13210,36 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
     # Every rung is spent, the named fallback included - `goose_run`
     # walked the whole order inside this one call (FR-033), so there is
     # nothing left to ask and this falls straight to the resolution.
+    #
+    # FR-047 (issue #364): WHICH exhaustion, in words, on both artefacts
+    # an operator reads. The role's own 1500s wall clock running out
+    # (FR-025) and a last rung that refused - auth, quota, a context
+    # overflow - used to leave the identical sentence here and the
+    # identical free text on the incident row, so #347's eleven
+    # `timeout` rows could not be told apart from any other spent ladder
+    # without opening the raw capture (§2.9).
+    #
+    # The word comes from `last_attempt_row`'s own class vocabulary
+    # (ENS-GSP-CONT-001 FR-021), read back from the row `goose_run`
+    # already wrote - no second classifier of this arm's own. It is
+    # addressed by the correlation pair `corr_pr_round` set at the top
+    # of whichever preamble ran, never by `$pr`, which is UNBOUND in ask
+    # mode (FR-043) and would stop the arm here with "pr: unbound
+    # variable" on the one path this branch exists to describe.
+    sk_exh_row=$(last_attempt_row "${GSP_CORR_PR:-$CORR_UNKNOWN}" \
+                   "${GSP_CORR_ROUND:-$CORR_UNKNOWN}")
+    if [[ ${sk_exh_row%%	*} == timeout ]]; then
+      sk_exh="the role's own wall clock elapsed before any rung returned"
+      sk_exh+=" an envelope"
+      sk_exh_rec=$sk_exh
+    else
+      # Every other class this row can report - `quota`, `context`,
+      # `action_limit`, `transient`, `auth`, `fail`, `empty` - is a rung
+      # that refused, and keeps the text this document already used.
+      # `local` never reaches this branch (it returns above).
+      sk_exh="every rung spent or failed"
+      sk_exh_rec="no rung produced a valid envelope"
+    fi
     if (( sk_ask )); then
       # FR-043: an ask that could not be answered leaves the lane NOT
       # drafting and writes no record at all. There is nothing for an
@@ -13027,18 +13247,21 @@ sys.stdout.write(json.load(open(sys.argv[1], encoding="utf-8")).get("body")
       # not drafted, so the owner has nothing to merge and no verdict
       # to be shown; the next run after the fix asks the same ask.
       incident skeptic-unavailable "skeptic ask#$sk_aid" failed \
-        "ask=$sk_aid every rung spent or failed"
+        "ask=$sk_aid $sk_exh"
       die5 "the Skeptic could not answer ask $sk_aid on any rung - the
      calling lane is NOT drafting (FR-043). Trace: $sk_raw"
     fi
     incident skeptic-unavailable "skeptic pr#$pr" failed \
-      "every rung spent or failed"
+      "$sk_exh"
     # One write, already resolved: `--unavailable` carries
     # `answered: implicit-unavailable` and the detail together
-    # (FR-021, FR-033). No `record resolve` follows.
+    # (FR-021, FR-033). No `record resolve` follows. FR-047 changes the
+    # detail's TEXT on the `timeout` class and nothing else about this
+    # write: the kind, the `answered` value and every other class's
+    # sentence are untouched.
     skeptic_rec write "$pr" "$sk_head" --mode "$sk_mode" \
       --run "$sk_runs" --digest "$sk_digest" --unavailable \
-      --detail "no rung produced a valid envelope" >/dev/null
+      --detail "$sk_exh_rec" >/dev/null
   else
   # --- step 9: the envelope, the budget and the evidence filter.
   # Deliberately not `*.json`: FR-012 fixes
@@ -14309,6 +14532,11 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
      GSP_CLEAN_GATES_HOURS=<n>     age at which `clean --gates-tmp` retires a
                            gate work dir (default 24); one whose .pid names a
                            live process is kept at any age
+     GSP_GATES_SKIP_SWEEP=1        skip, for one gate run only, the
+                           `gsp-index-test.*` sweep run_gates triggers before
+                           it opens its own work dir (ENS-GSP-PROV-001 §4.6).
+                           Unset or any other value runs it; `gsp clean`'s own
+                           sweep is a different arm and ignores this
      GSP_CLEAN_TEST_TMP_STALE_HOURS=<n>
                            age at which `clean --test-tmp` retires an
                            unowned gsp-index-test.* work dir (default 2,

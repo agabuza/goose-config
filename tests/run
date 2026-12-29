@@ -44,6 +44,16 @@ export GSP_METRICS_AUTO=0
 # exactly as tests/quota does for GSP_QUOTA. Every skip leaves one
 # `skeptic-skipped` incident row, so an off seam is never silent.
 export GSP_SKEPTIC=off
+# ENS-GSP-GATES-001 FR-041/FR-044: run_gates triggers ENS-GSP-PROV-001's
+# `gsp-index-test.*` sweep (its §4.6) before it opens its own work dir,
+# and that sweep's glob root is ${TMPDIR:-/tmp} - which is where $tmp
+# below, this suite's OWN `gsp-index-test.XXXXXX` work directory, lives.
+# Left on, every suite that drives `gsp gates` would sweep the run that
+# is driving it. Off for all of them, after the unset loop above so an
+# inherited value cannot survive it; tests/gates drives the trigger
+# itself, against a fixture TMPDIR and a stubbed entry point, exactly as
+# tests/quota drives GSP_QUOTA (FR-044).
+export GSP_GATES_SKIP_SWEEP=1
 # ENS-GSP-GATES-001 FR-029: `git init` names the initial branch from
 # `init.defaultBranch`, which is `main` on the owner's host and unset -
 # so `master` - on a GitHub ubuntu-latest runner. Several fixtures
