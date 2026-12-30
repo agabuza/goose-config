@@ -4801,6 +4801,14 @@ round_state() {   # round_state <pr> <round> -> one of FR-020's five
 # <log> is the round's `.failed.log`-equivalent: the file the markdown
 # path already writes, or the one `fix` gains. It is only ever appended
 # to, so FR-022's accumulated capture is not displaced by this header.
+#
+# <attempts> is FR-022's own in-round count and is per-inner-loop BY
+# DESIGN: it is the attempts the last notrun_loop spent against the
+# GSP_NOTRUN_RETRIES budget the note below names, so a total summed
+# across FR-035's delayed re-runs would be a figure that disagrees with
+# the knob it cites. What counts those delayed attempts is FR-038's own
+# `notrun-delay` row per attempt, which is where the spec puts the
+# record of an earlier attempt ("not a kept trace").
 round_not_run() {   # round_not_run <pr> <round> <class> <attempts> <log> <why>
   local pr=$1 r=$2 ncls=$3 att=$4 log=$5 why=$6
   {
@@ -4844,17 +4852,24 @@ notrun_retry_kind() {   # notrun_retry_kind <class> <attempt> <retries>
   esac
 }
 
-# ENS-GSP-CONT-001 FR-022: the retry budget, validated where it is read
-# rather than at each call site. Default 1 - provisional, OD-GSP-CONT-
-# 001-005 - and deliberately NOT GSP_RETRIES's same-rung default of 2:
-# that is a different layer of the same convention, and no post-#260
-# sample exists yet to size this one against it.
-notrun_retries() {
-  local n=${GSP_NOTRUN_RETRIES:-1}
+# ENS-GSP-CONT-001 FR-022/FR-039: every one of this unit's knobs is a
+# non-negative integer read once and validated where it is read rather
+# than at each call site. ONE function does that for all four of them -
+# GSP_NOTRUN_RETRIES below and the three GSP_NOTRUN_BACKOFF_* knobs
+# notrun_backoff_init reads - so the accepted class and the message a
+# refusal names cannot drift apart between them.
+notrun_num() {   # notrun_num <var-name> <default>
+  local v=$1 n=${!1:-$2}
   [[ $n =~ ^[0-9]+$ ]] \
-    || die "GSP_NOTRUN_RETRIES must be a non-negative integer, not '$n'"
+    || die "$v must be a non-negative integer, not '$n'"
   printf '%s' "$n"
 }
+
+# ENS-GSP-CONT-001 FR-022: the retry budget. Default 1 - provisional,
+# OD-GSP-CONT-001-005 - and deliberately NOT GSP_RETRIES's same-rung
+# default of 2: that is a different layer of the same convention, and
+# no post-#260 sample exists yet to size this one against it.
+notrun_retries() { notrun_num GSP_NOTRUN_RETRIES 1; }
 
 # ENS-GSP-CONT-001 FR-035/FR-039 (v1.0.29): the third, OUTER retry
 # layer. FR-022's own retries above are same-round and immediate; this
@@ -4865,23 +4880,17 @@ notrun_retries() {
 # export it, behaves exactly as it did before this unit.
 #
 # All three knobs are read ONCE per round, by notrun_backoff_init below,
-# and validated where they are read rather than at either call site -
-# the same convention notrun_retries already follows for FR-022's own.
-notrun_backoff_num() {   # notrun_backoff_num <var-name> <default>
-  local v=$1 n=${!1:-$2}
-  [[ $n =~ ^[0-9]+$ ]] \
-    || die "$v must be a non-negative integer, not '$n'"
-  printf '%s' "$n"
-}
+# through the same notrun_num FR-022's own knob reads - one validator
+# for the four, rather than a second near-identical check here.
 
 # FR-035/FR-039: the per-round state, read once and then only spent.
 # NB_ATTEMPTS counts the delayed re-runs this round has already made and
 # NB_SPENT the seconds they waited - neither is a round of FR-010's cap
 # (FR-036), which is why no call of next_round sits anywhere near them.
 notrun_backoff_init() {
-  NB_RETRIES=$(notrun_backoff_num GSP_NOTRUN_BACKOFF_RETRIES 0)
-  NB_BASE=$(notrun_backoff_num GSP_NOTRUN_BACKOFF_BASE 60)
-  NB_BUDGET=$(notrun_backoff_num GSP_NOTRUN_BACKOFF_BUDGET 1800)
+  NB_RETRIES=$(notrun_num GSP_NOTRUN_BACKOFF_RETRIES 0)
+  NB_BASE=$(notrun_num GSP_NOTRUN_BACKOFF_BASE 60)
+  NB_BUDGET=$(notrun_num GSP_NOTRUN_BACKOFF_BUDGET 1800)
   NB_ATTEMPTS=0
   NB_SPENT=0
 }
