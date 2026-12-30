@@ -48,13 +48,14 @@ obligation this document creates is numbered in §8; no sentence outside
 This unit owns what a lane's process may read, write and reach: one
 environment export (FR-001), one gsp-written directory (FR-002) and one
 wrapper around the single `goose run` call site (FR-005). It owns no
-recipe, no verdict, no round and no ladder rung. A reviewer who finds
-this unit changing which model runs, how a round is counted or what a
-report looks like has found a defect in the implementing change — with
-one named exception: FR-015 states that a kill arriving from outside
-a lane must not be counted as that rung's own timeout, which touches
-round-counting by name. §0.3 states the hand-off that exception
-leaves open.
+recipe — save FR-013's and FR-014's named exception, which add one
+sentence to every recipe's instructions — no verdict, no round and no
+ladder rung. A reviewer who finds this unit changing which model runs,
+how a round is counted or what a report looks like has found a defect
+in the implementing change — with one named exception: FR-015 states
+that a kill arriving from outside a lane must not be counted as that
+rung's own timeout, which touches round-counting by name. §0.3 states
+the hand-off that exception leaves open.
 
 ### 0.3 Relationship to the documents it touches
 
@@ -195,8 +196,9 @@ long-running call (FR-016).
 Non-goals, all the owner's: scoped short-lived tokens, deferred as S2
 (`OD-GSP-ISO-001-002`); multi-user isolation; cloud sandboxes. Also
 out: any host but WSL2; any change to a recipe, a rung, a verdict or a
-round beyond FR-015's named exception; `agabuza/ensans-storefront`
-(H-06); a pid namespace per lane, which closes this gap structurally
+round beyond FR-013's, FR-014's and FR-015's named exceptions;
+`agabuza/ensans-storefront` (H-06); a pid namespace per lane, which
+closes this gap structurally
 and is phase 2's later work, not this amendment's; and FR-016's full
 removal of a parameter from every process's argv, which needs a
 YAML-safe recipe writer this amendment does not build.
@@ -458,16 +460,20 @@ clock expires, so an earlier 124 came from outside the lane. That
 comparison MUST be performed by a new `libexec/` Python helper, with
 its own `tests/` case exercising a stub `goose` ended by an outside
 SIGTERM well inside a long budget, rather than by growing
-`classify_out`'s own bash (the constitution's H-02). A `killed`
-attempt MUST be retried at once on the same rung, as `transient`
-already is, and MUST NOT write the provider circuit breaker. Its
-incident row MUST carry the class `killed` and the elapsed seconds.
-Making `classify_out` and the breaker's exclusion list act on this is
-a hand-off to ENS-GSP-HARD-001 (§0.3); neither is edited here.
+`classify_out`'s own bash (the constitution's H-02). An early 137 —
+elapsed seconds likewise more than 5s under budget — MUST be
+classified `killed` as well, with the same immediate same-rung retry
+and no circuit-breaker write. A `killed` attempt MUST be retried at
+once on the same rung, as `transient` already is, and MUST NOT write
+the provider circuit breaker. Its incident row MUST carry the class
+`killed` and the elapsed seconds. Making `classify_out` and the
+breaker's exclusion list act on this is a hand-off to
+ENS-GSP-HARD-001 (§0.3); neither is edited here.
 *Acceptance:* the new helper's own `tests/` case asserts `killed` for
 an elapsed figure more than 5s under budget and `timeout` at or
 within 5s of it, given only integers, with no provider and no
-`bin/gsp` invocation.
+`bin/gsp` invocation, and asserts the same `killed` result for the
+137 arm given an elapsed figure more than 5s under budget.
 
 **FR-016.** The recipe parameters `goose_run` passes MUST NOT sit on
 the long-running `timeout … goose run …` process's command line for
