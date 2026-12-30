@@ -408,7 +408,10 @@ need_pr() {
 # position they always had (FR-016).
 # kind is model|gh|gate|git|halt, plus the kinds later units added of
 # their own: review (ENS-GSP-CALIB-001 FR-009), round-cap
-# (ENS-GSP-CONT-001 FR-015) and refusal (ENS-GSP-CONT-001 FR-019).
+# (ENS-GSP-CONT-001 FR-015), refusal (ENS-GSP-CONT-001 FR-019) and
+# notrun-delay (ENS-GSP-CONT-001 FR-038, one row per delayed re-run
+# rather than one per invocation - every attempt is itself the event an
+# operator counting an outage needs to see).
 # Read it with `gsp incidents`.
 incident() {   # incident <kind> <subject> <result> [detail]
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
@@ -4798,6 +4801,14 @@ round_state() {   # round_state <pr> <round> -> one of FR-020's five
 # <log> is the round's `.failed.log`-equivalent: the file the markdown
 # path already writes, or the one `fix` gains. It is only ever appended
 # to, so FR-022's accumulated capture is not displaced by this header.
+#
+# <attempts> is FR-022's own in-round count and is per-inner-loop BY
+# DESIGN: it is the attempts the last notrun_loop spent against the
+# GSP_NOTRUN_RETRIES budget the note below names, so a total summed
+# across FR-035's delayed re-runs would be a figure that disagrees with
+# the knob it cites. What counts those delayed attempts is FR-038's own
+# `notrun-delay` row per attempt, which is where the spec puts the
+# record of an earlier attempt ("not a kept trace").
 round_not_run() {   # round_not_run <pr> <round> <class> <attempts> <log> <why>
   local pr=$1 r=$2 ncls=$3 att=$4 log=$5 why=$6
   {
@@ -4841,16 +4852,121 @@ notrun_retry_kind() {   # notrun_retry_kind <class> <attempt> <retries>
   esac
 }
 
-# ENS-GSP-CONT-001 FR-022: the retry budget, validated where it is read
-# rather than at each call site. Default 1 - provisional, OD-GSP-CONT-
-# 001-005 - and deliberately NOT GSP_RETRIES's same-rung default of 2:
-# that is a different layer of the same convention, and no post-#260
-# sample exists yet to size this one against it.
-notrun_retries() {
-  local n=${GSP_NOTRUN_RETRIES:-1}
+# ENS-GSP-CONT-001 FR-022/FR-039: every one of this unit's knobs is a
+# non-negative integer read once and validated where it is read rather
+# than at each call site. ONE function does that for all four of them -
+# GSP_NOTRUN_RETRIES below and the three GSP_NOTRUN_BACKOFF_* knobs
+# notrun_backoff_init reads - so the accepted class and the message a
+# refusal names cannot drift apart between them.
+notrun_num() {   # notrun_num <var-name> <default>
+  local v=$1 n=${!1:-$2}
   [[ $n =~ ^[0-9]+$ ]] \
-    || die "GSP_NOTRUN_RETRIES must be a non-negative integer, not '$n'"
+    || die "$v must be a non-negative integer, not '$n'"
   printf '%s' "$n"
+}
+
+# ENS-GSP-CONT-001 FR-022: the retry budget. Default 1 - provisional,
+# OD-GSP-CONT-001-005 - and deliberately NOT GSP_RETRIES's same-rung
+# default of 2: that is a different layer of the same convention, and
+# no post-#260 sample exists yet to size this one against it.
+notrun_retries() { notrun_num GSP_NOTRUN_RETRIES 1; }
+
+# ENS-GSP-CONT-001 FR-035/FR-039 (v1.0.29): the third, OUTER retry
+# layer. FR-022's own retries above are same-round and immediate; this
+# one waits, and it fires only once those are spent and the round would
+# otherwise take FR-025's code-5 exit on a class FR-037 marks eligible.
+# Off by default - GSP_NOTRUN_BACKOFF_RETRIES is 0 - so a bare
+# `review`/`fix`, and every `loop`/`specloop`/`build` that does not
+# export it, behaves exactly as it did before this unit.
+#
+# All three knobs are read ONCE per round, by notrun_backoff_init below,
+# through the same notrun_num FR-022's own knob reads - one validator
+# for the four, rather than a second near-identical check here.
+
+# FR-035/FR-039: the per-round state, read once and then only spent.
+# NB_ATTEMPTS counts the delayed re-runs this round has already made and
+# NB_SPENT the seconds they waited - neither is a round of FR-010's cap
+# (FR-036), which is why no call of next_round sits anywhere near them.
+notrun_backoff_init() {
+  NB_RETRIES=$(notrun_num GSP_NOTRUN_BACKOFF_RETRIES 0)
+  NB_BASE=$(notrun_num GSP_NOTRUN_BACKOFF_BASE 60)
+  NB_BUDGET=$(notrun_num GSP_NOTRUN_BACKOFF_BUDGET 1800)
+  NB_ATTEMPTS=0
+  NB_SPENT=0
+}
+
+# FR-037: the two classes - and only the two - a delayed re-run is ever
+# taken for. `timeout` and `transient` are the ones elapsed time can
+# actually clear: a rung that hung for its whole budget and an
+# overloaded or dropped upstream. `auth` and `fail` are not fixed by
+# waiting, `local` is not an upstream outage at all, `context` and
+# `action_limit` are cleared by a fresh session's budget rather than by
+# time (FR-022 already retries both at zero cost), and `quota` has its
+# own wait in wait_for_provider - this adds no second, competing one,
+# whatever GSP_WAIT_MAX says.
+notrun_backoff_eligible() {   # notrun_backoff_eligible <class>
+  case "$1" in
+    timeout|transient) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# FR-039: attempt n waits GSP_NOTRUN_BACKOFF_BASE * 2^(n-1) seconds -
+# the conventional doubling, computed rather than looked up so the
+# acceptance's 1s/2s/4s at base 1 and a production 60s/120s/240s are the
+# same arithmetic. No cap of its own: what bounds it is the budget the
+# caller checks before taking the delay.
+notrun_backoff_delay() {   # notrun_backoff_delay <attempt> <base>
+  local n=$1 d=$2 i=1
+  while (( i < n )); do d=$(( d * 2 )); i=$(( i + 1 )); done
+  printf '%s' "$d"
+}
+
+# FR-035/FR-038/FR-039: take one delayed re-run of this round, or
+# decline to. Called at the two sites FR-022 already names, immediately
+# before the round_not_run that FR-025's code 5 exits through.
+#   rc 0 - the delay has been waited; the caller re-runs the SAME round.
+#   rc 1 - no delayed re-run is owed; the round resolves NOT_RUN as it
+#          does with the feature off.
+# The budget is checked BEFORE the delay is taken, and a delay that does
+# not fit is not shortened to whatever is left: a truncated wait would
+# make the figure the incident row names something other than the figure
+# that was honoured (FR-039). The row itself is written before the
+# sleep, through the existing incident() helper and with no new log file
+# or row shape (FR-038), so an operator reading `gsp incidents` sees the
+# wait while it is being waited rather than only once it is over.
+notrun_backoff_take() {   # <role> <pr> <round> <class> [provider/model]
+  local nb_role=$1 nb_pr=$2 nb_r=$3 nb_cls=$4 nb_pm=${5:-}
+  local nb_n nb_d nb_left
+  (( NB_RETRIES > 0 )) || return 1
+  notrun_backoff_eligible "$nb_cls" || return 1
+  (( NB_ATTEMPTS < NB_RETRIES )) || return 1
+  nb_n=$(( NB_ATTEMPTS + 1 ))
+  nb_d=$(notrun_backoff_delay "$nb_n" "$NB_BASE")
+  nb_left=$(( NB_BUDGET - NB_SPENT ))
+  if (( nb_d > nb_left )); then
+    note "$nb_role round $nb_r on #$nb_pr: $nb_cls - delayed re-run" \
+         "$nb_n would wait ${nb_d}s and only ${nb_left}s of" \
+         "GSP_NOTRUN_BACKOFF_BUDGET=${NB_BUDGET}s is left, so no" \
+         "further re-run is attempted (FR-039)"
+    return 1
+  fi
+  NB_ATTEMPTS=$nb_n
+  NB_SPENT=$(( NB_SPENT + nb_d ))
+  incident notrun-delay "$nb_role pr#$nb_pr round $nb_r" retry \
+    "attempt=$nb_n delay=${nb_d}s class=$nb_cls"
+  note "$nb_role round $nb_r on #$nb_pr: $nb_cls - waiting ${nb_d}s" \
+       "before delayed re-run $nb_n/$NB_RETRIES of the same round" \
+       "(${NB_SPENT}s of ${NB_BUDGET}s budget spent; no round counted)"
+  sleep "$nb_d"
+  # The same reason notrun_loop clears the breaker before an immediate
+  # retry: the exhausted attempt left this rung parked, and a re-run
+  # that reaches no provider is not a re-run - it would log
+  # `skip-cooldown`, spend the attempt on nothing and still have waited
+  # for it. The wait above is this layer's own park; the breaker's
+  # cooldown is a different one, and the delay already served it.
+  [[ -n $nb_pm ]] && circuit_reset "${nb_pm%%/*}" "${nb_pm#*/}"
+  return 0
 }
 
 # FR-022: one call site for review) and fix), parameterized by the
@@ -4906,6 +5022,41 @@ notrun_loop() {   # <label> <pr> <round> <capture> <fn>; sets notrun_att run_rc
            "retrying the same round immediately" \
            "(attempt $(( notrun_att + 1 ))/$(( nl_max + 1 )))"
     fi
+  done
+}
+
+# FR-035: the outer loop itself - the whole of it, written once.
+# `review)` and `fix)` differ only in the role word, the capture file,
+# the failed-log path and the attempt function, which is the same
+# parameterization notrun_loop already takes, so the knob reading, the
+# eligibility screen, the budget and the incident row cannot drift
+# between the two arms any more than FR-022's own retry can. The knobs
+# are read ONCE here, above the loop and never per attempt, and no
+# next_round call sits inside it: however many delayed attempts it
+# spends, the round number stays the one its caller resolved (FR-036).
+notrun_backoff_loop() {   # <role> <pr> <round> <capture> <log> <fn>
+  local nb_role=$1 nb_pr=$2 nb_r=$3 nb_raw=$4 nb_log=$5 nb_fn=$6
+  local nb_row
+  notrun_backoff_init
+  while :; do
+    notrun_loop "$nb_role" "$nb_pr" "$nb_r" "$nb_raw" "$nb_fn"
+    (( run_rc != 0 )) || break
+    (( run_rc == GOOSE_EMPTY_RC )) && break
+    # FR-021: the class this attempt resolved on, read off the row
+    # goose_run already wrote. It is also what FR-037 screens, so it is
+    # resolved before the delayed-re-run hook below and not after.
+    nb_row=$(last_attempt_row "$nb_pr" "$nb_r")
+    notrun_cls=${nb_row%%	*}
+    (( run_rc == GOOSE_LOCAL_RC )) && notrun_cls=local
+    [[ -n $notrun_cls ]] || notrun_cls=fail
+    # FR-035: the rename happens before the hook, so a delayed attempt
+    # shares this one path and notrun_loop's own truncation of the
+    # capture - the hook copies nothing of its own and keeps no
+    # per-attempt trace. What records an earlier attempt is its FR-038
+    # incident row.
+    mv "$nb_raw" "$nb_log" 2>/dev/null || true
+    notrun_backoff_take "$nb_role" "$nb_pr" "$nb_r" "$notrun_cls" \
+      "${nb_row#*	}" || break
   done
 }
 
@@ -10005,7 +10156,15 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
         ${decisions:+--params decisions="$decisions"} \
         ${focus:+--params focus="$focus"} ) | tee -a "$raw" >&2
   }
-  notrun_loop review "$pr" "$r" "$raw" review_attempt
+  # FR-035: the delayed re-run wraps FR-022's whole loop, at the first
+  # of the two call sites FR-022 already names. The three knobs are read
+  # once per round, inside notrun_backoff_loop and above its loop -
+  # never per attempt - and neither that loop nor notrun_loop calls
+  # next_round, so however many delayed attempts it spends, the round
+  # number and FR-010's cap are the ones the single resolution above
+  # already fixed (FR-036).
+  notrun_backoff_loop review "$pr" "$r" "$raw" \
+    "$CACHE/pr$pr-round$r.failed.log" review_attempt
   CAP_PRERESOLVED=""
   # FR-025: 125 is goose_run's GOOSE_EMPTY_RC sentinel, preserved
   # unchanged by FR-021 and still propagated from this round's own
@@ -10018,11 +10177,6 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   # through it - what those two classes do not get is FR-022's retry,
   # not the record.
   if (( run_rc != 0 )); then
-    notrun_row=$(last_attempt_row "$pr" "$r")
-    notrun_cls=${notrun_row%%	*}
-    (( run_rc == GOOSE_LOCAL_RC )) && notrun_cls=local
-    [[ -n $notrun_cls ]] || notrun_cls=fail
-    mv "$raw" "$CACHE/pr$pr-round$r.failed.log" 2>/dev/null || true
     round_not_run "$pr" "$r" "$notrun_cls" "$notrun_att" \
       "$CACHE/pr$pr-round$r.failed.log" \
       "the reviewer never produced a verdict - every rung was spent"
@@ -10697,7 +10851,12 @@ fix)
         --params gates="$gates_blk" \
         --params findings="$fix_findings" ) | tee -a "$fix_raw"
   }
-  notrun_loop fix "$pr" "$r" "$fix_raw" fix_attempt
+  # FR-035: the second of the two call sites, wrapped in the SAME outer
+  # loop `review)` uses and reaching the same four helpers - the
+  # eligibility, the doubling, the budget and the incident row cannot
+  # differ between the two arms any more than FR-022's own retry can.
+  notrun_backoff_loop fix "$pr" "$r" "$fix_raw" \
+    "$CACHE/pr$pr-round$r.fix.failed.log" fix_attempt
   # FR-025: 125 stays 125 here exactly as it does on `review`.
   if (( run_rc == GOOSE_EMPTY_RC )); then exit "$run_rc"; fi
   # FR-024: no confirmed push after FR-022's retry is spent. The `push`
@@ -10705,11 +10864,6 @@ fix)
   # arm needs no second check of the branch - it needs the record the
   # arm never kept.
   if (( run_rc != 0 )); then
-    notrun_row=$(last_attempt_row "$pr" "$r")
-    notrun_cls=${notrun_row%%	*}
-    (( run_rc == GOOSE_LOCAL_RC )) && notrun_cls=local
-    [[ -n $notrun_cls ]] || notrun_cls=fail
-    mv "$fix_raw" "$CACHE/pr$pr-round$r.fix.failed.log" 2>/dev/null || true
     round_not_run "$pr" "$r" "$notrun_cls" "$notrun_att" \
       "$CACHE/pr$pr-round$r.fix.failed.log" \
       "the fixer confirmed no push - every rung was spent"
@@ -14424,7 +14578,9 @@ FR-025). One list; nothing in these four commands may add a code to it.
   4    the per-PR round cap (FR-010) is spent.  review, fix-driving loop
   5    NOT_RUN: no verdict - or, on fix, no confirmed push - after the
        bounded retry is spent (FR-022/FR-024); GSP_NOTRUN_RETRIES in Env
-       below sizes it, provisionally.                review, fix, loop
+       below sizes it, provisionally, and GSP_NOTRUN_BACKOFF_RETRIES
+       (off by default) delays this exit for a `timeout` or `transient`
+       outage rather than removing it (FR-035).  review, fix, loop
   6    a spec-freeze guard 1 or guard 2 refusal.     review, fix, specloop
   7    the Skeptic's unresolved-verdict code.                     loop
   8    SUPERSEDED: the PR head moved while the round ran (FR-023). The
@@ -14790,6 +14946,32 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            and recalibrate it; 0 = no retry at all).
                            `auth` and `fail` are never retried, nor is a
                            `quota` exhaustion under GSP_WAIT_MAX=0
+     GSP_NOTRUN_BACKOFF_RETRIES=<n>  ENS-GSP-CONT-001 FR-035: delayed,
+                           whole-round re-runs this round may make AFTER
+                           GSP_NOTRUN_RETRIES above is spent and the
+                           round would exit 5 (default 0 = off, the same
+                           "0 means off" convention GSP_WAIT_MAX carries).
+                           Only a `timeout` or `transient` exhaustion
+                           ever takes one: `auth`, `fail`, `local`,
+                           `context`, `action_limit` and `quota` stop
+                           exactly as they do today, on any setting
+                           (FR-037). No delayed re-run is counted
+                           against GSP_CASE_ROUND_CAP (FR-036); each
+                           writes one notrun-delay/retry row to
+                           `gsp incidents` naming its attempt and its
+                           wait (FR-038)
+     GSP_NOTRUN_BACKOFF_BASE=<s>  seconds the FIRST delayed re-run waits,
+                           doubling per attempt - base, base*2, base*4
+                           (default 60, provisional per
+                           OD-GSP-CONT-001-008)
+     GSP_NOTRUN_BACKOFF_BUDGET=<s>  total seconds all of one round's
+                           delayed re-runs may wait between them
+                           (default 1800, provisional per
+                           OD-GSP-CONT-001-008). A delay that no longer
+                           fits in what is left is never shortened to
+                           fit: the round resolves NOT_RUN and exits 5
+                           instead, so the wait an incident row names is
+                           always the wait that was honoured (FR-039)
      GSP_CASE_ROUND_CAP_GRANT=<n>  ENS-GSP-CONT-001 FR-033: the owner's
                            narrow raise at the convergence stop, at most
                            2 rounds, raising whichever cap(s) that stop
