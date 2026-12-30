@@ -8,9 +8,9 @@ may still withhold). DRAFT implementation MAY begin now
 The four records `-001` to `-004` are `accepted`, being the owner's own
 words of 2026-12-16; `-005` to `-007` are `proposed` delegated calls
 the owner may reverse (§0.4).
-**Version:** 1.0.5
-**History:** see specs/changes/, newest v1.0.5
-**Date:** 2026-12-26
+**Version:** 1.0.6
+**History:** see specs/changes/, newest v1.0.6
+**Date:** 2026-12-30
 **Owners:** the repository owner — adoption, and the one fact only they
 can supply (§0.4); no other approver.
 **Governing and related specifications:** ENS-SDS-001 (normative
@@ -29,7 +29,10 @@ ENS-GSP-SKEPTIC-001 (FR-043's `GSP_*` namespace freeze, which
 (FR-003's `**History:**` pointer, FR-004's record keys, FR-006's
 registration); ENS-GSP-PROSE-001 (FR-001 the prose rule, FR-003's word
 caps); ENS-GSP-FREEZE-001 (§5.4, which the `Status:` block above is
-written to be read by).
+written to be read by); ENS-GSP-HARD-001 (§4.2 and FR-006, the
+124/137 exit-code classification FR-015 supplements, and FR-029's
+circuit-exclusion list FR-015 names as a hand-off, not a change this
+document makes itself).
 
 ## 0. Document control and precedence
 
@@ -47,7 +50,11 @@ environment export (FR-001), one gsp-written directory (FR-002) and one
 wrapper around the single `goose run` call site (FR-005). It owns no
 recipe, no verdict, no round and no ladder rung. A reviewer who finds
 this unit changing which model runs, how a round is counted or what a
-report looks like has found a defect in the implementing change.
+report looks like has found a defect in the implementing change — with
+one named exception: FR-015 states that a kill arriving from outside
+a lane must not be counted as that rung's own timeout, which touches
+round-counting by name. §0.3 states the hand-off that exception
+leaves open.
 
 ### 0.3 Relationship to the documents it touches
 
@@ -63,6 +70,20 @@ only the part it does not cover.
 ENS-GSP-SKEPTIC-001 FR-043 froze the `GSP_*` namespace. FR-011 adds one
 name to it; `OD-GSP-ISO-001-007` records the departure, the measured
 scope of the freeze's enforcement, and the alternative (§6).
+
+ENS-GSP-HARD-001 §4.2 and FR-006 remain the authority for
+`classify_out`'s exit-code classification; this document alters no
+return value FR-006 already makes. FR-015 states one new comparison
+that function's 124 arm needs — an elapsed figure well inside budget
+reads `killed`, not `timeout` — and routes it to a `libexec/` Python
+helper rather than growing `classify_out`'s own bash, per the
+constitution's H-02. Implementing FR-015 is a hand-off:
+ENS-GSP-HARD-001 FR-006 gains the comparison call on its 124 arm, and
+FR-029's exclusion list (`local`, `action_limit`, `empty`) gains
+`killed` beside them. Neither edit is made by this document; §7 of
+ENS-GSP-LADR-001 names the same kind of open hand-off for its own
+`local` class, and FR-015 follows that precedent rather than
+asserting an authority this document does not have.
 
 ### 0.4 Adoption gate
 
@@ -162,12 +183,23 @@ running pnpm, and refuses a work dir under `/mnt` (`bin/gsp:6720,6727`,
 
 In scope: `goose_run`'s `run_env` block and its four invocations; one
 gsp-written directory under `$GSP_CACHE`; one wrapper command; one
-variable and its `Env:` block row; `tests/` cases for both phases.
+variable and its `Env:` block row; `tests/` cases for both phases; the
+no-kill-by-name and own-pid-only sentences every `developer`-extension
+recipe's instructions gain (FR-013, FR-014); three new
+`permissions.deny` entries in the `claude-acp` lane's `settings.json`
+(FR-013); a `libexec/` Python helper comparing elapsed seconds against
+budget, and its own `tests/` case (FR-015); and splitting `goose_run`'s
+recipe-parameter hand-off into a short render call and a parameter-free
+long-running call (FR-016).
 
 Non-goals, all the owner's: scoped short-lived tokens, deferred as S2
 (`OD-GSP-ISO-001-002`); multi-user isolation; cloud sandboxes. Also
 out: any host but WSL2; any change to a recipe, a rung, a verdict or a
-round; `agabuza/ensans-storefront` (H-06).
+round beyond FR-015's named exception; `agabuza/ensans-storefront`
+(H-06); a pid namespace per lane, which closes this gap structurally
+and is phase 2's later work, not this amendment's; and FR-016's full
+removal of a parameter from every process's argv, which needs a
+YAML-safe recipe writer this amendment does not build.
 
 ## 5. The two phases
 
@@ -270,6 +302,14 @@ identically, so stepping buys nothing.
 - **A lane writes inside its own worktree in a way phase 2 permits and
   the owner did not want.** Nobody notices. Accepted: the worktree is
   the lane's work product and must stay writable.
+- **An agent ends another lane's process by matching its command line**
+  (`pkill -f`, `killall`, `pgrep` piped to `xargs kill`), because every
+  lane's `goose run` command line carries recipe parameters that
+  repeat common substrings. On `claude-acp`, FR-013's deny stops the
+  invocation; on `chatgpt_codex`, `dashscope` and `ollama`, nothing
+  stops it short of the instruction FR-013 and FR-014 add, and FR-015
+  keeps the victim's own incident row honest about what happened to
+  it. Closed structurally only once phase 2's pid namespace lands.
 
 ## 8. Functional requirements
 
@@ -378,3 +418,74 @@ lane holds the owner's full-scope GitHub credential and that phase 2
 narrows only where it is read from.
 *Acceptance:* §5.4 carries that sentence and names
 `OD-GSP-ISO-001-002`.
+
+**FR-013.** No recipe listing the `developer` extension (shell) may
+end a process by name or pattern: its instructions MUST state that it
+never invokes `pkill`, `killall`, or `pgrep` piped to `xargs kill`,
+and name the reason — another lane's command line can carry a
+matching argument. On the `claude-acp` provider path, the lane's own
+`settings.json` (FR-003) MUST additionally deny those three
+invocations through three new `permissions.deny` Bash-command
+entries, binding the instruction to a tool-level refusal there. The
+other three provider paths `config.yaml` configures —
+`chatgpt_codex`, `dashscope`, `ollama` — gain no equivalent:
+`permission.yaml`'s `never_allow` denies a whole tool by name, not a
+command pattern inside one, and denying the whole `shell` tool there
+would also remove `bash tests/run`, `pnpm` and `git push`/`gh`, which
+§5.3 already requires writable. Those three rely on the instruction
+alone, which is why this requirement names each path rather than
+stating one enforcement point.
+*Acceptance:* `tests/` asserts every `recipes/*.yaml` listing
+`developer` carries the no-kill-by-name sentence naming all three
+commands; asserts the `claude-acp` lane's `settings.json` carries the
+three new `permissions.deny` entries beside FR-003's six; and asserts
+`permission.yaml` is unchanged, which is what makes the other three
+paths instruction-only rather than tool-enforced.
+
+**FR-014.** An agent MUST stop a background command it started itself
+only by the process id its own start gave it, never by name or
+pattern. Every recipe listing `developer` MUST say so in its
+instructions, beside FR-013's sentence.
+*Acceptance:* `tests/` asserts the same recipe set's instructions
+carry a sentence restricting a self-started background stop to a
+captured process id.
+
+**FR-015.** `classify_out`'s 124 arm MUST read `killed`, not
+`timeout`, when the elapsed seconds it is handed are more than 5s
+under the budget it is handed — the same slack its 137 arm already
+uses — because `timeout` only sends that signal itself once its own
+clock expires, so an earlier 124 came from outside the lane. That
+comparison MUST be performed by a new `libexec/` Python helper, with
+its own `tests/` case exercising a stub `goose` ended by an outside
+SIGTERM well inside a long budget, rather than by growing
+`classify_out`'s own bash (the constitution's H-02). A `killed`
+attempt MUST be retried at once on the same rung, as `transient`
+already is, and MUST NOT write the provider circuit breaker. Its
+incident row MUST carry the class `killed` and the elapsed seconds.
+Making `classify_out` and the breaker's exclusion list act on this is
+a hand-off to ENS-GSP-HARD-001 (§0.3); neither is edited here.
+*Acceptance:* the new helper's own `tests/` case asserts `killed` for
+an elapsed figure more than 5s under budget and `timeout` at or
+within 5s of it, given only integers, with no provider and no
+`bin/gsp` invocation.
+
+**FR-016.** The recipe parameters `goose_run` passes MUST NOT sit on
+the long-running `timeout … goose run …` process's command line for
+the whole of its run. `goose_run` MUST first call
+`goose run --recipe <file> --params … --render-recipe` — a call that
+only substitutes the template and exits, documented by `goose` itself
+as printing the rendered recipe rather than running it — write its
+output to a file, and then invoke the long-running
+`goose run --no-session --recipe <rendered-file>` with no `--params`
+flag at all. This narrows the exposure rather than removing it: the
+short render call's own command line still carries the parameters for
+the few seconds it runs. §4 names full removal — baking each
+parameter into the temporary recipe's own `parameters[].default`
+field instead — as a non-goal: the existing argv-length guard
+(`param_bound`) is built around a value arriving through argv or
+stdin, not a YAML file, and redesigning it is not part of this
+amendment.
+*Acceptance:* `tests/` stubs `goose` to record its own argv for both
+calls, runs `goose_run` with a `--params` value containing the
+literal substring `tests/run`, and asserts that substring is present
+in the render call's recorded argv and absent from the run call's.
