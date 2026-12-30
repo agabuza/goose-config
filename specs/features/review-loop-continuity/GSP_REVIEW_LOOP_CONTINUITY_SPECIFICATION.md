@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.37
+**Version:** 1.0.38
 
 ## 0. Decisions
 
@@ -452,22 +452,20 @@ retry counts (FR-022's own `GSP_NOTRUN_RETRIES`) and the quota wait are
 not changed; no existing requirement is reworded beyond the
 cross-references FR-037 and FR-039 add.
 
-Also in scope, added by v1.0.36 (§4.10): no new module and no new CLI
-surface. `case_round_cap`'s own existing refusal path (FR-010/FR-011)
-gains the one further attempt FR-040 states, reading
-ENS-GSP-AMEND-001's own plan call (`libexec/gsp-amendment --plan`,
-already made once per round by that document's own FR-004) rather than
-adding a second one; `gsp-case build`'s output gains one new top-level
-array, `uncounted_rounds` (FR-040); the convergence-stop park check
-(FR-011/FR-031) gains the one READY-scoped, deferred-alone narrowing
-FR-041 states. No change to ENS-GSP-AMEND-001 itself (its FR-001 to
-FR-008 are cited, never amended) and no companion amendment to it —
-this unit only reads `decision` and `lines`, the plan's own existing
-output, and writes nothing back into AMEND-001's own incident row or
-case data. No new `GSP_*` variable and no new owner decision record:
-FR-043's own bound on consecutive uncounted rounds reuses FR-010's
-existing round-cap value exactly, rather than a second limit of its
-own.
+Also in scope, added by v1.0.36 (§4.10): no new module and no new CLI surface.
+`review)`'s own existing refusal path (FR-010/FR-011) defers refusal for the one
+case FR-040 states: it syncs the review clone and calls ENS-GSP-AMEND-001's own
+plan (`libexec/gsp-amendment --plan --repo-dir`, the same call that document's
+own FR-004 integration already makes, not a second one) before deciding;
+`gsp-case build`'s output gains one new top-level array, `uncounted_rounds`
+(FR-040); the convergence-stop park check (FR-011/FR-031) gains the one
+READY-scoped, deferred-alone narrowing FR-041 states. No change to
+ENS-GSP-AMEND-001 itself (its FR-001 to FR-008 are cited, never amended) and no
+companion amendment to it — this unit only reads `decision` and `lines`, the
+plan's own existing output, and writes nothing back into AMEND-001's own
+incident row or case data. No new `GSP_*` variable and no new owner decision
+record: FR-043's own bound on consecutive uncounted rounds reuses FR-010's
+existing round-cap value exactly, rather than a second limit of its own.
 
 ## 4. Requirements
 
@@ -2415,4 +2413,4 @@ This specification is satisfied when:
     `lines=0`; a counted round between two merge-only ones resets the
     consecutive count (FR-043).
 
-**History:** see specs/changes/, newest v1.0.37
+**History:** see specs/changes/, newest v1.0.38
