@@ -5025,6 +5025,41 @@ notrun_loop() {   # <label> <pr> <round> <capture> <fn>; sets notrun_att run_rc
   done
 }
 
+# FR-035: the outer loop itself - the whole of it, written once.
+# `review)` and `fix)` differ only in the role word, the capture file,
+# the failed-log path and the attempt function, which is the same
+# parameterization notrun_loop already takes, so the knob reading, the
+# eligibility screen, the budget and the incident row cannot drift
+# between the two arms any more than FR-022's own retry can. The knobs
+# are read ONCE here, above the loop and never per attempt, and no
+# next_round call sits inside it: however many delayed attempts it
+# spends, the round number stays the one its caller resolved (FR-036).
+notrun_backoff_loop() {   # <role> <pr> <round> <capture> <log> <fn>
+  local nb_role=$1 nb_pr=$2 nb_r=$3 nb_raw=$4 nb_log=$5 nb_fn=$6
+  local nb_row
+  notrun_backoff_init
+  while :; do
+    notrun_loop "$nb_role" "$nb_pr" "$nb_r" "$nb_raw" "$nb_fn"
+    (( run_rc != 0 )) || break
+    (( run_rc == GOOSE_EMPTY_RC )) && break
+    # FR-021: the class this attempt resolved on, read off the row
+    # goose_run already wrote. It is also what FR-037 screens, so it is
+    # resolved before the delayed-re-run hook below and not after.
+    nb_row=$(last_attempt_row "$nb_pr" "$nb_r")
+    notrun_cls=${nb_row%%	*}
+    (( run_rc == GOOSE_LOCAL_RC )) && notrun_cls=local
+    [[ -n $notrun_cls ]] || notrun_cls=fail
+    # FR-035: the rename happens before the hook, so a delayed attempt
+    # shares this one path and notrun_loop's own truncation of the
+    # capture - the hook copies nothing of its own and keeps no
+    # per-attempt trace. What records an earlier attempt is its FR-038
+    # incident row.
+    mv "$nb_raw" "$nb_log" 2>/dev/null || true
+    notrun_backoff_take "$nb_role" "$nb_pr" "$nb_r" "$notrun_cls" \
+      "${nb_row#*	}" || break
+  done
+}
+
 # Did this round find anything genuinely NEW? Compares round N's finding titles
 # against round N-1's: a finding whose distinctive words substantially overlap an
 # earlier one is a REPEAT however it was reworded. When every finding repeats,
@@ -10123,30 +10158,13 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
   }
   # FR-035: the delayed re-run wraps FR-022's whole loop, at the first
   # of the two call sites FR-022 already names. The three knobs are read
-  # once, here, above it - never per attempt - and the loop below makes
-  # no call of next_round of its own, so however many delayed attempts
-  # it spends, the round number and FR-010's cap are the ones the single
-  # resolution above already fixed (FR-036).
-  notrun_backoff_init
-  while :; do
-    notrun_loop review "$pr" "$r" "$raw" review_attempt
-    (( run_rc != 0 )) || break
-    (( run_rc == GOOSE_EMPTY_RC )) && break
-    # FR-021: the class this attempt resolved on, read off the row
-    # goose_run already wrote. It is also what FR-037 screens, so it is
-    # resolved before the delayed-re-run hook below and not after.
-    notrun_row=$(last_attempt_row "$pr" "$r")
-    notrun_cls=${notrun_row%%	*}
-    (( run_rc == GOOSE_LOCAL_RC )) && notrun_cls=local
-    [[ -n $notrun_cls ]] || notrun_cls=fail
-    # FR-035: the rename happens before the hook, so a delayed attempt
-    # shares this one path and notrun_loop's own truncation of $raw -
-    # the hook copies nothing of its own and keeps no per-attempt trace.
-    # What records an earlier attempt is its FR-038 incident row.
-    mv "$raw" "$CACHE/pr$pr-round$r.failed.log" 2>/dev/null || true
-    notrun_backoff_take review "$pr" "$r" "$notrun_cls" \
-      "${notrun_row#*	}" || break
-  done
+  # once per round, inside notrun_backoff_loop and above its loop -
+  # never per attempt - and neither that loop nor notrun_loop calls
+  # next_round, so however many delayed attempts it spends, the round
+  # number and FR-010's cap are the ones the single resolution above
+  # already fixed (FR-036).
+  notrun_backoff_loop review "$pr" "$r" "$raw" \
+    "$CACHE/pr$pr-round$r.failed.log" review_attempt
   CAP_PRERESOLVED=""
   # FR-025: 125 is goose_run's GOOSE_EMPTY_RC sentinel, preserved
   # unchanged by FR-021 and still propagated from this round's own
@@ -10837,19 +10855,8 @@ fix)
   # loop `review)` uses and reaching the same four helpers - the
   # eligibility, the doubling, the budget and the incident row cannot
   # differ between the two arms any more than FR-022's own retry can.
-  notrun_backoff_init
-  while :; do
-    notrun_loop fix "$pr" "$r" "$fix_raw" fix_attempt
-    (( run_rc != 0 )) || break
-    (( run_rc == GOOSE_EMPTY_RC )) && break
-    notrun_row=$(last_attempt_row "$pr" "$r")
-    notrun_cls=${notrun_row%%	*}
-    (( run_rc == GOOSE_LOCAL_RC )) && notrun_cls=local
-    [[ -n $notrun_cls ]] || notrun_cls=fail
-    mv "$fix_raw" "$CACHE/pr$pr-round$r.fix.failed.log" 2>/dev/null || true
-    notrun_backoff_take fix "$pr" "$r" "$notrun_cls" \
-      "${notrun_row#*	}" || break
-  done
+  notrun_backoff_loop fix "$pr" "$r" "$fix_raw" \
+    "$CACHE/pr$pr-round$r.fix.failed.log" fix_attempt
   # FR-025: 125 stays 125 here exactly as it does on `review`.
   if (( run_rc == GOOSE_EMPTY_RC )); then exit "$run_rc"; fi
   # FR-024: no confirmed push after FR-022's retry is spent. The `push`

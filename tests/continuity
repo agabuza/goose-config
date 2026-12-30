@@ -3475,7 +3475,7 @@ _rv=$(awk 'BEGIN{p=0} /^review\)$/{p=1; next}
       p && /^[a-z"][a-z|"-]*\)$/ {exit} p {print}' "$repo/bin/gsp")
 [[ $(grep -c 'r=$(next_round "$pr")' <<<"$_rv") -eq 1 ]] \
   || fail "FR-022 review) asks next_round more than once"; ok
-[[ $(awk '/r=\$\(next_round/{n=NR} /^ *notrun_loop /{
+[[ $(awk '/r=\$\(next_round/{n=NR} /^ *notrun_backoff_loop /{
       if (n && NR > n) c++ } END{print c+0}' <<<"$_rv") -eq 1 ]] \
   || fail "FR-022 the retry loop is not strictly below next_round"; ok
 unset _rv
@@ -3561,8 +3561,11 @@ _nl=$(awk '/^notrun_loop\(\) \{/,/^\}/' "$repo/bin/gsp")
           /^ *wait_for_provider "/{if(n && NR-n<8) c++}
           END{print c+0}' <<<"$_nl") -eq 1 ]] \
   || fail "FR-022 notrun_loop's wait_for_provider is not under rc 2"; ok
-[[ $(grep -cE '^ *notrun_loop (review|fix) ' "$repo/bin/gsp") -eq 2 ]] \
+[[ $(grep -cE '^ *notrun_backoff_loop (review|fix) ' "$repo/bin/gsp") \
+   -eq 2 ]] \
   || fail "FR-022 the shared loop does not have both call sites"; ok
+[[ $(grep -c '^ *notrun_loop "' "$repo/bin/gsp") -eq 1 ]] \
+  || fail "FR-022 notrun_loop is reached from more than one place"; ok
 unset _nl
 # The default is 1 - provisional, OD-GSP-CONT-001-005 - and it is not
 # GSP_RETRIES's 2.
@@ -4375,10 +4378,19 @@ GOOSE_CLASS_SEQ="timeout timeout ok" GOOSE_CLASS_N="$c39f/n" \
 # §3/§4.9: `loop`, `specloop` and `build` gain no call of their own -
 # each inherits the delayed re-run by driving `review`/`fix`, which gate
 # themselves, the same pattern FR-010's lane gate already follows.
-[[ $(grep -c '^ *notrun_backoff_init$' "$repo/bin/gsp") -eq 2 ]] \
-  || fail "§4.9 the delayed re-run is not initialised at exactly two sites"; ok
-[[ $(grep -c '^ *notrun_backoff_take ' "$repo/bin/gsp") -eq 2 ]] \
-  || fail "§4.9 notrun_backoff_take is not called from exactly two sites"; ok
+# The init and the take sit inside the one outer loop both arms call,
+# so each is written once and neither arm can carry a second of its own.
+_bl=$(awk '/^notrun_backoff_loop\(\) \{/,/^\}/' "$repo/bin/gsp")
+[[ -n $_bl ]] || fail "§4.9 bin/gsp has no notrun_backoff_loop helper"; ok
+for _f in '^ *notrun_backoff_init$' '^ *notrun_backoff_take "'; do
+  [[ $(grep -c "$_f" "$repo/bin/gsp") -eq 1 ]] \
+    || fail "§4.9 $_f is called from more than one site"
+  grep -q "$_f" <<<"$_bl" \
+    || fail "§4.9 $_f is not called from notrun_backoff_loop"
+done; unset _f; ok
+grep -q 'next_round' <<<"$_bl" \
+  && fail "§4.9 notrun_backoff_loop re-derives the round number"; ok
+unset _bl
 for _a in loop specloop build build-pr; do
   _b=$(awk -v a="^$_a\\\\)\$" 'BEGIN{p=0} $0 ~ a {p=1; next}
        p && /^[a-z"][a-z|"-]*\)$/ {exit} p {print}' "$repo/bin/gsp")
@@ -4391,7 +4403,7 @@ done; unset _a _b; ok
 # number would be a new round, which is exactly what FR-036 forbids.
 _rv=$(awk 'BEGIN{p=0} /^review\)$/{p=1; next}
       p && /^[a-z"][a-z|"-]*\)$/ {exit} p {print}' "$repo/bin/gsp")
-[[ $(awk '/r=\$\(next_round/{n=NR} /^ *notrun_backoff_init$/{
+[[ $(awk '/r=\$\(next_round/{n=NR} /^ *notrun_backoff_loop /{
       if (n && NR > n) c++ } END{print c+0}' <<<"$_rv") -eq 1 ]] \
   || fail "§4.9 the delayed re-run is not strictly below next_round"; ok
 unset _rv
