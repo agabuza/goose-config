@@ -48,9 +48,9 @@ obligation this document creates is numbered in §8; no sentence outside
 This unit owns what a lane's process may read, write and reach: one
 environment export (FR-001), one gsp-written directory (FR-002) and one
 wrapper around the single `goose run` call site (FR-005). It owns no
-recipe — save FR-013's and FR-014's named exception, which add one
-sentence to every recipe's instructions — no verdict, no round and no
-ladder rung. A reviewer who finds this unit changing which model runs,
+recipe — save FR-013's and FR-014's named exception, which each add
+a sentence to every recipe's instructions — no verdict, no round and
+no ladder rung. A reviewer who finds this unit changing which model runs,
 how a round is counted or what a report looks like has found a defect
 in the implementing change — with one named exception: FR-015 states
 that a kill arriving from outside a lane must not be counted as that
@@ -74,13 +74,13 @@ scope of the freeze's enforcement, and the alternative (§6).
 
 ENS-GSP-HARD-001 §4.2 and FR-006 remain the authority for
 `classify_out`'s exit-code classification; this document alters no
-return value FR-006 already makes. FR-015 states one new comparison
-that function's 124 arm needs — an elapsed figure well inside budget
-reads `killed`, not `timeout` — and routes it to a `libexec/` Python
-helper rather than growing `classify_out`'s own bash, per the
-constitution's H-02. Implementing FR-015 is a hand-off:
-ENS-GSP-HARD-001 FR-006 gains the comparison call on its 124 arm, and
-FR-029's exclusion list (`local`, `action_limit`, `empty`) gains
+return value FR-006 already makes. FR-015 states new comparisons
+that function's 124 and 137 arms need — an elapsed figure well
+inside budget reads `killed`, not `timeout` — and routes it to a
+`libexec/` Python helper rather than growing `classify_out`'s own
+bash, per the constitution's H-02. Implementing FR-015 is a
+hand-off: ENS-GSP-HARD-001 FR-006 gains the comparison call on both
+arms, and FR-029's exclusion list (`local`, `action_limit`, `empty`) gains
 `killed` beside them. Neither edit is made by this document; §7 of
 ENS-GSP-LADR-001 names the same kind of open hand-off for its own
 `local` class, and FR-015 follows that precedent rather than
@@ -460,10 +460,9 @@ clock expires, so an earlier 124 came from outside the lane. That
 comparison MUST be performed by a new `libexec/` Python helper, with
 its own `tests/` case exercising a stub `goose` ended by an outside
 SIGTERM well inside a long budget, rather than by growing
-`classify_out`'s own bash (the constitution's H-02). An early 137 —
-elapsed seconds likewise more than 5s under budget — MUST be
-classified `killed` as well, with the same immediate same-rung retry
-and no circuit-breaker write. A `killed` attempt MUST be retried at
+`classify_out`'s own bash (the constitution's H-02). An early 137
+— elapsed seconds likewise more than 5s under budget — MUST be
+classified `killed` as well. A `killed` attempt MUST be retried at
 once on the same rung, as `transient` already is, and MUST NOT write
 the provider circuit breaker. Its incident row MUST carry the class
 `killed` and the elapsed seconds. Making `classify_out` and the
