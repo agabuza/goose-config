@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.36
+**Version:** 1.0.37
 
 ## 0. Decisions
 
@@ -1912,11 +1912,11 @@ and `GSP_NOTRUN_BACKOFF_BUDGET` unset read as 60 and 1800 respectively.
 a PR carrying a `ready_ack` (ENS-GSP-AMEND-001 §0.1), and the PR's
 counted round total (FR-010's own total, this section's own
 `uncounted_rounds` excluded) has already reached whatever cap FR-011
-would otherwise refuse at, it makes one further attempt before
-refusing: it calls AMEND-001 FR-004's own plan
-(`libexec/gsp-amendment --plan`, already the single call that computes
-this for the round ahead), not a second implementation of it, and reads
-back its `decision` and `lines`. A `decision` of `amendment` with
+would otherwise refuse at, `review)` defers that refusal: it syncs the
+review clone and calls AMEND-001 FR-004's own plan
+(`libexec/gsp-amendment --plan --repo-dir`, the same function
+bin/gsp:9744 already calls, not a second implementation of it) before
+deciding, reading its `decision` and `lines`. A `decision` of `amendment` with
 `lines == 0` — the head moved only by merging the base branch, with no
 own commit since the PR's own last READY head — is a **merge-only
 round**: it proceeds through the amendment-light recipe exactly as
@@ -2415,4 +2415,4 @@ This specification is satisfied when:
     `lines=0`; a counted round between two merge-only ones resets the
     consecutive count (FR-043).
 
-**History:** see specs/changes/, newest v1.0.36
+**History:** see specs/changes/, newest v1.0.37
