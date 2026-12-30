@@ -6,7 +6,7 @@ OD-GSP-CONT-001-001 to OD-GSP-CONT-001-004 are accepted; -004 (§0.4,
 owner 2026-11-10) keeps `gsp coverage` warning and exiting 0 by default
 (FR-019), strict only under `GSP_REFUSAL_STRICT=1`. No §7 item 10
 obligation remains outstanding.
-**Version:** 1.0.35
+**Version:** 1.0.36
 
 ## 0. Decisions
 
@@ -452,6 +452,23 @@ retry counts (FR-022's own `GSP_NOTRUN_RETRIES`) and the quota wait are
 not changed; no existing requirement is reworded beyond the
 cross-references FR-037 and FR-039 add.
 
+Also in scope, added by v1.0.36 (§4.10): no new module and no new CLI
+surface. `case_round_cap`'s own existing refusal path (FR-010/FR-011)
+gains the one further attempt FR-040 states, reading
+ENS-GSP-AMEND-001's own plan call (`libexec/gsp-amendment --plan`,
+already made once per round by that document's own FR-004) rather than
+adding a second one; `gsp-case build`'s output gains one new top-level
+array, `uncounted_rounds` (FR-040); the convergence-stop park check
+(FR-011/FR-031) gains the one READY-scoped, deferred-alone narrowing
+FR-041 states. No change to ENS-GSP-AMEND-001 itself (its FR-001 to
+FR-008 are cited, never amended) and no companion amendment to it —
+this unit only reads `decision` and `lines`, the plan's own existing
+output, and writes nothing back into AMEND-001's own incident row or
+case data. No new `GSP_*` variable and no new owner decision record:
+FR-043's own bound on consecutive uncounted rounds reuses FR-010's
+existing round-cap value exactly, rather than a second limit of its
+own.
+
 ## 4. Requirements
 
 ### 4.1 Case file and stable finding IDs
@@ -805,6 +822,14 @@ of §2.3's sequence numbers like any other round, so at cap 3 it needs a
 reasoned raise. Giving amendment rounds a budget of their own remains
 what AMEND-001 §0.4 already calls it — a process change against
 ENS-WORKFLOW-001, not this unit's (§5).
+
+**Narrowed by v1.0.36, for the `lines=0` case only.** FR-040 (§4.10)
+takes one round out of this paragraph's own rule: a post-READY
+AMENDMENT round whose own plan reports `lines=0` is not a round this
+override exists for, because it is not counted against the cap at all.
+Every amendment round whose plan reports `lines` above 0 is unaffected
+and still needs this paragraph's reasoned raise (or FR-033's own grant,
+once FR-031's stop is reached) exactly as stated above.
 *Acceptance:* `GSP_CASE_ROUND_CAP=6` with no reason, against FR-010's
 round-4 fixture, asserts a non-zero exit before any `goose_run` call and
 a message containing `§2.3`. The same cap with
@@ -1416,6 +1441,14 @@ raised by anyone" default the problem statement asks for: reaching
 either cap with open, refused or deferred work outstanding is final
 unless FR-033's own narrow grant is invoked for this PR, which is the
 only path past it (§0.6, OD-GSP-CONT-001-006).
+
+**Narrowed by v1.0.36, for the deferred-alone case only.** FR-041
+(§4.10) takes one case out of "deferred work outstanding" above: a PR
+whose last counted round resolved READY, with no `open` or `refused`
+finding of any severity on file, is not parked on its `deferred`
+entries alone. An `open` or `refused` BLOCKER/MAJOR finding still parks
+it exactly as this paragraph already states, with or without a
+deferred entry alongside it.
 *Acceptance:* the FR-030 churn-cap fixture's escalation file is asserted
 to list the deferred entries from that fixture's case file by id,
 clause and reason, in addition to the open/refused findings FR-011's
@@ -1866,6 +1899,151 @@ remaining) and the round then resolves NOT_RUN and exits code 5, never
 a truncated third wait. A third fixture asserts `GSP_NOTRUN_BACKOFF_BASE`
 and `GSP_NOTRUN_BACKOFF_BUDGET` unset read as 60 and 1800 respectively.
 
+### 4.10 Merge-only rounds are not counted (v1.0.36)
+
+| ID | Requirement |
+|---|---|
+| **FR-040** | A merge-only round (plan `lines=0`) is not counted. |
+| **FR-041** | READY-then-deferred-only is not parked by FR-031 alone. |
+| **FR-042** | A BLOCKER/MAJOR found there stands; later rounds count again. |
+| **FR-043** | Consecutive uncounted rounds are bounded by FR-010's own cap. |
+
+**FR-040.** When `case_round_cap` (FR-010) is asked to admit a round for
+a PR carrying a `ready_ack` (ENS-GSP-AMEND-001 §0.1), and the PR's
+counted round total (FR-010's own total, this section's own
+`uncounted_rounds` excluded) has already reached whatever cap FR-011
+would otherwise refuse at, it makes one further attempt before
+refusing: it calls AMEND-001 FR-004's own plan
+(`libexec/gsp-amendment --plan`, already the single call that computes
+this for the round ahead), not a second implementation of it, and reads
+back its `decision` and `lines`. A `decision` of `amendment` with
+`lines == 0` — the head moved only by merging the base branch, with no
+own commit since the PR's own last READY head — is a **merge-only
+round**: it proceeds through the amendment-light recipe exactly as
+AMEND-001 §4.2 already runs it, `case_round_cap` does not refuse it,
+and FR-010's own total is left unmoved — `gsp-case build` records the
+round number in a new top-level `uncounted_rounds` array
+(`{"round": <r>, "lines": 0}`) instead of counting it, the same
+non-counting convention FR-020 already gives a NOT_RUN round, extended
+here to a round that DID reach VERDICT. Any other outcome — `lines`
+above 0, `decision == escalate`, no `ready_ack`, or FR-004's own check
+erroring — is refused exactly as today, with no further attempt made.
+This is the one point this section touches `case_round_cap`'s own
+refusal; AMEND-001's own eligibility threshold (FR-001-FR-003), its
+light-recipe selection (FR-005) and its findings-file header (FR-006)
+are read here, never redefined.
+
+**Relationship to ENS-GSP-AMEND-001.** AMEND-001 owns the question "is
+this round's own delta small enough to earn a light review" (§4.1-§4.2,
+`lines` against `GSP_AMEND_MAX_LINES`), and it already counts every
+amendment round — `lines=0` included — against ENS-WORKFLOW-001 §2.3's
+own sequence (AMEND-001 §0.4: "an amendment round still calls
+`next_round` ... still consumes one of the sequence numbers"). This
+section narrows only FR-010's round-cap COMPARISON and FR-031's
+convergence-stop CONDITION — mechanics this document alone defines —
+for the one case where AMEND-001's own plan reports literally nothing
+of the PR's own left to review. Giving amendment rounds a budget of
+their own, raised generally, stays the process change against
+ENS-WORKFLOW-001 that FR-015's own closing paragraph and AMEND-001
+§0.4 both already name as out of either document's reach; FR-040's
+exemption is narrower than that and does not revisit it. `next_round`'s
+own numbering is unchanged: a merge-only round still consumes the next
+sequential round number, so the findings file, the posted comment and
+`gsp-case build`'s per-round records keep exactly one number per round
+regardless of whether that round counts.
+*Acceptance:* a fixture PR at its round cap (3 of 3), one deferred
+MINOR on file, with a `ready_ack` and a fixture `gsp-amendment --plan`
+returning `{"decision": "amendment", "lines": 0}`: assert
+`case_round_cap` admits a fourth round, the round resolves VERDICT
+through the amendment recipe, FR-010's own total still reads 3, and
+`uncounted_rounds` gains `{"round": 4, "lines": 0}`. A second fixture,
+same cap state, with the plan returning `lines: 40` (within AMEND-001's
+own budget but not zero): assert `case_round_cap` refuses exactly as it
+does on `main` today — the exemption is `lines=0` only. A third fixture
+with no `ready_ack` at all asserts the same refusal, with FR-004's plan
+call never made.
+
+**FR-041.** FR-011's park check (extended by FR-031 to the churn cap
+and the deferred ledger) treats a case file's `deferred` entries
+(FR-027) as outstanding work that keeps a capped-or-churned PR parked.
+This is narrowed once: when the PR's last COUNTED round (FR-010's own
+total, `uncounted_rounds` excluded) resolved READY, and the case
+file's only outstanding items are `deferred` entries — no `open` or
+`refused` finding of any severity on file — the park check does not
+fire on their account alone; whatever round FR-040 is already admitting
+(or, once FR-043's own bound is spent, an ordinarily counted round)
+proceeds. An `open` or `refused` BLOCKER/MAJOR finding parks the PR
+exactly as FR-011 already states, with or without a deferred entry
+alongside it; this requirement narrows only the deferred-alone branch
+of that check, and only for a PR whose last counted round was READY. A
+PR whose last counted round was anything else (`ISSUES`, `PARTIAL`, a
+DECIDE packet) is unaffected — FR-011/FR-031's existing rule still
+parks it on a deferred entry alone, exactly as today.
+*Acceptance:* the FR-040 fixture (round cap spent, last counted round
+READY, one deferred MINOR, no open/refused finding): assert the park
+check does not fire and the merge-only round FR-040 admits actually
+runs — the scenario §2's own PR #388 and PR #379 observations describe.
+A second fixture identical except the case file also carries one
+`open` MAJOR finding: assert the park check still fires, FR-011's
+escalation file is written, and FR-040's own admission (which only
+answers "is this round's plan `lines=0`", never "is the PR parked") is
+never reached. A third fixture where the last counted round's own
+verdict was `ISSUES`, not `READY`, with the same single deferred MINOR
+and no open/refused finding: assert the park check still fires exactly
+as it does on `main` today — the narrowing is READY-scoped only.
+
+**FR-042.** A BLOCKER or MAJOR finding an uncounted merge-only round's
+reviewer raises is written into `findings` exactly as any other round's
+finding is (FR-003/FR-004, unchanged) — FR-040 exempts the round's own
+place in FR-010's total, never the findings it raises, and a severity
+this document already treats as never overruled (FR-016, FR-027,
+FR-029) is not overruled by this section either. The round itself stays
+in `uncounted_rounds` (its own plan still reported `lines=0`; what
+changed is what the merge exposed, not the PR's own delta), but
+FR-040's exemption ends for this PR's current READY cycle the moment
+such a finding exists on file: the round that fixes it, and the round
+that re-reviews that fix, are ordinarily counted rounds under FR-010,
+with no renewed `case_round_cap` attempt at admitting a further
+merge-only round until the PR next reaches READY. This is the brief's
+own case — "the merge broke something" — and it is deliberately not
+treated as a reason to keep granting free rounds: a merge that broke
+something is, from here on, the PR's own work to finish.
+*Acceptance:* the FR-040 fixture, with the fixture reviewer output for
+round 4 raising one new MAJOR finding at a site the merge touched:
+assert the finding lands in `findings` with `status: open`, round 4
+stays recorded in `uncounted_rounds`, and FR-010's own total is still
+3. A fixture round 5 (the fix's own re-review), with no further
+`ready_ack` having been written between rounds 4 and 5: assert
+`case_round_cap` does NOT attempt FR-040's admission path for round 5
+and instead counts it normally against the cap, exactly as a round
+would with no `ready_ack` on file at all.
+
+**FR-043.** `case_round_cap` bounds how many merge-only rounds in a row
+one PR may run uncounted: the limit is whatever FR-010's own round cap
+currently is for this PR — its default of 3, or a cap FR-015 or FR-033
+has raised for it — read once, never a second number of its own. Once
+that many CONSECUTIVE entries sit in `uncounted_rounds` with no counted
+round between them, the next round `case_round_cap` is asked to admit
+for this PR is counted normally, whatever AMEND-001's own plan reports
+for it: `lines=0` no longer earns FR-040's exemption until a counted
+round has intervened. This keeps a branch from being re-reviewed
+without end (the brief's own "the number of consecutive uncounted
+merge-only rounds is bounded by a stated limit") without a second,
+independently-tuned constant alongside FR-010's own cap — one number,
+read from the same place FR-011 already reads it, governs both how many
+rounds a PR gets and how many of them it may spend for free in a row.
+*Acceptance:* a fixture PR at cap 3 (unraised) with three fixture
+rounds already in `uncounted_rounds` (none counted, each driven by a
+fresh merge landing between rounds): assert a fourth would-be
+merge-only round is counted normally against FR-010's total instead of
+taking FR-040's path, even though its own fixture plan still reports
+`lines=0`. A second fixture with `GSP_CASE_ROUND_CAP=5` and a reason
+(FR-015): assert the bound is 5 for that PR, not 3 — the fourth and
+fifth consecutive merge-only round both still take FR-040's path, and
+the sixth does not. A third fixture interleaves one counted round
+between two merge-only ones: assert the consecutive count resets and
+both merge-only rounds take FR-040's path.
+
 ## 5. Non-goals
 
 No named Goose sessions and no `--resume` — every round stays
@@ -1984,6 +2162,22 @@ exit-code table — a delayed re-run that exhausts still exits through
 the same code 5 NOT_RUN already uses, unconditionally. No change to
 `gsp loop`, `gsp specloop` or `gsp build`'s own code: each inherits
 §4.9 by calling `review`/`fix`, which gate themselves (§3).
+
+Added by v1.0.36, for §4.10: no change to ENS-GSP-AMEND-001's own
+eligibility threshold, light-recipe selection, or findings-file header
+(FR-001 to FR-008) — this unit reads one plan call's existing output
+and defines nothing of its own about when a delta counts as "light."
+No second, independently-configured cap for consecutive uncounted
+rounds — FR-043 reuses FR-010's own cap value, never a `GSP_*` variable
+of its own. No change to FR-010's round-cap default, to FR-015's or
+FR-033's own raise mechanisms, or to FR-030's churn cap — a merge-only
+round is counted toward neither, and a churn finding inside one is
+still an ordinary churn finding under FR-030, unchanged. No change to
+the deferred ledger's own fields (FR-027) or to `gsp case`'s rendering
+of it (FR-032) — FR-041 changes only whether a deferred-alone park
+fires, never what the ledger holds or shows. No new owner decision
+record (§0) — the one number this unit needs is FR-010's own, already
+decided.
 
 ## 6. Success metric
 
@@ -2200,5 +2394,25 @@ This specification is satisfied when:
     and 1800 respectively when unset, and spending the budget resolves
     NOT_RUN and exits code 5 rather than taking a truncated wait
     (FR-039).
+30. A PR at its round cap with a `ready_ack` on file and a fixture
+    amendment plan reporting `lines=0` is admitted one further round
+    through FR-040's path, that round's own number lands in
+    `uncounted_rounds`, and FR-010's own total is unmoved; the same PR
+    with the plan reporting any `lines` above 0 is refused exactly as
+    `main` today (FR-040).
+31. A PR whose last counted round was READY, carrying only `deferred`
+    entries with no open or refused finding, is not parked by
+    FR-011/FR-031 on their account alone; the same case file with one
+    open or refused BLOCKER/MAJOR finding added is still parked
+    (FR-041).
+32. A BLOCKER/MAJOR finding raised inside an uncounted merge-only round
+    lands in `findings` as an ordinary open item, and the next round for
+    that PR is counted normally rather than attempting FR-040's path
+    again (FR-042).
+33. A PR with FR-010's own round cap worth of consecutive entries
+    already in `uncounted_rounds` has its next would-be merge-only round
+    counted normally even when the amendment plan still reports
+    `lines=0`; a counted round between two merge-only ones resets the
+    consecutive count (FR-043).
 
-**History:** see specs/changes/, newest v1.0.35
+**History:** see specs/changes/, newest v1.0.36
