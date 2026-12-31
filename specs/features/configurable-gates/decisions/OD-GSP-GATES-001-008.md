@@ -32,7 +32,7 @@ minutes is 39.2 minutes.
 OD-GSP-GATES-001-006 already gave the per-gate budget for a shorter
 figure, and clears the 57.6-minute longest run §2 records. The
 queueing share of that run is measured now, not assumed: across the
-four longest successful gate runs — 57.7, 56.3, 54.2 and 50.6 minutes
+four longest successful gate runs — 57.6, 56.3, 54.2 and 50.6 minutes
 from creation to completion — the gate job itself ran 29.0, 27.3, 28.4
 and 25.1 minutes, the rest being queueing, which happens before the
 job's clock starts and so is not bounded by `timeout-minutes` at all.
@@ -51,7 +51,7 @@ own margin.
 `GSP_CI_GATE_WAIT` counts queueing as well as run time, being a wait
 measured from outside the job: a wait of 3360 s would still have
 expired before completion on the two longest of the four runs above,
-57.7 and 56.3 minutes, both past 56. When the wait expires on a head
+57.6 and 56.3 minutes, both past 56. When the wait expires on a head
 still pending, FR-038's existing fallback applies — the review call
 site runs the local gate, exactly as it does when CI cannot answer at
 all — so a run slow only from queueing is never read as a failure, it

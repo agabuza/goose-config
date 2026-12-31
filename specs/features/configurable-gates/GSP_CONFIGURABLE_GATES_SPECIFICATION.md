@@ -20,7 +20,7 @@ by OD-GSP-GATES-001-008. OD-GSP-GATES-001-008 is now answered too,
 `proposed` on the same terms: the gate job's `timeout-minutes` rises
 from 30 to 56, with OD-GSP-GATES-001-007's figure above following it,
 from issue #403 (§4.9).
-**Version:** 1.0.25
+**Version:** 1.0.26
 **Date:** 2026-12-31
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
@@ -196,8 +196,8 @@ failure is reported and never fails the gate it precedes (FR-042);
 suite's own real one (FR-044). `baseline`'s own work directory
 (FR-008) is unchanged: this trigger is `run_gates`'s own entry alone.
 
-An eleventh change, to FR-025 and FR-016, and new §4.9 rows FR-045 and
-FR-046, arrived in v1.0.23 from issue #403: the 30-minute bound FR-025
+An eleventh change, to FR-025 and FR-016, and a new §4.9 row FR-046,
+arrived in v1.0.23 from issue #403: the 30-minute bound FR-025
 set, and the 1800 s `GSP_CI_GATE_WAIT` default OD-GSP-GATES-001-007
 derived from it, both assumed the suite's own ~16-minute figure, which
 has since grown to a 27.7-minute median (§2). A run crossing 30
@@ -2025,4 +2025,4 @@ This specification is satisfied when:
     loosened, skipped or removed by the implementing PR; its body says
     so (§4.12).
 
-**History:** see specs/changes/, newest v1.0.25
+**History:** see specs/changes/, newest v1.0.26
