@@ -38,10 +38,10 @@ gate subprocess and is counted against no model's wall clock
 (FR-030); it does not nest inside ENS-GSP-CALIB-001's `--max-turns`
 ceiling, which bounds model turn counts, not a gate subprocess's
 seconds, so raising this default has no effect on that ceiling's own
-headroom. §4.9's separate 30-minute `timeout-minutes` job budget
+headroom. §4.9's separate 56-minute `timeout-minutes` job budget
 (FR-025) governs a different process — the CI workflow that runs
 `bash tests/run` directly in Actions — and already has margin over the
-same ~16-minute figure; this decision does not touch it.
+27.7-minute figure §2 now measures; this decision does not touch it.
 
 **What this still needs.** `tests/gates`'s FR-009 case, asserting the
 resolved budget is 2400 under `GSP_REPO=agabuza/goose-config` and 900

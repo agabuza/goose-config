@@ -20,8 +20,8 @@ by OD-GSP-GATES-001-008. OD-GSP-GATES-001-008 is now answered too,
 `proposed` on the same terms: the gate job's `timeout-minutes` rises
 from 30 to 56, with OD-GSP-GATES-001-007's figure above following it,
 from issue #403 (§4.9).
-**Version:** 1.0.23
-**Date:** 2026-12-30
+**Version:** 1.0.24
+**Date:** 2026-12-31
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
 approver. OD-GSP-GATES-001-005 (§4.9), -006 (§4.3), -007 (§4.11) and
@@ -1363,13 +1363,13 @@ grouping by workflow and `github.ref`, which MUST cancel a superseded
 run of the same PR and MUST NOT cancel a `push` run on `main`: a PR's
 older run is noise, while `main`'s history keeps one result per
 commit.
-*Acceptance:* `tests/ci` asserts every job in every workflow file
-declares an integer `timeout-minutes`; that the `gate` job's own value
-is exactly `56`; that `concurrency.group` names both the workflow and
-`github.ref`; and that `cancel-in-progress` is not the bare literal
-`true` but an expression naming `pull_request`. A further case fails
-against a copy of the workflow whose `gate` job carries `30` or any
-value other than `56`.
+*Acceptance:* `tests/ci` asserts every job other than `gate` in every
+workflow file declares an integer `timeout-minutes` no greater than
+`30`; that the `gate` job's own value is exactly `56`; that
+`concurrency.group` names both the workflow and `github.ref`; and that
+`cancel-in-progress` is not the bare literal `true` but an expression
+naming `pull_request`. A further case fails against a copy of the
+workflow whose `gate` job carries `30` or any value other than `56`.
 
 **FR-026.** The workflow MUST carry one job whose id is stable and
 whose result is the result of every other job in the file. It MUST
@@ -2029,4 +2029,4 @@ This specification is satisfied when:
     loosened, skipped or removed by the implementing PR; its body says
     so (§4.12).
 
-**History:** see specs/changes/, newest v1.0.23
+**History:** see specs/changes/, newest v1.0.24
