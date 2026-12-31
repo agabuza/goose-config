@@ -14,14 +14,19 @@ now answered too, `proposed` on the same terms: FR-009 gains a
 per-repository default-budget table; `agabuza/goose-config` rises from
 900 s to 2400 s, every other repository keeps 900 s (§0.4, §4.3).
 OD-GSP-GATES-001-007 is now answered too, `proposed` on the same
-terms: FR-036's CI-pending wait budget defaults to 1800 s (30 minutes)
-for every repository (§4.11).
-**Version:** 1.0.22
-**Date:** 2026-12-27
+terms: FR-036's CI-pending wait budget defaults to 3360 s (56
+minutes) for every repository (§4.11), revised in place from 1800 s
+by OD-GSP-GATES-001-008. OD-GSP-GATES-001-008 is now answered too,
+`proposed` on the same terms: the gate job's `timeout-minutes` rises
+from 30 to 56, with OD-GSP-GATES-001-007's figure above following it,
+from issue #403 (§4.9).
+**Version:** 1.0.23
+**Date:** 2026-12-30
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
-approver. OD-GSP-GATES-001-005, -006 and -007 are the owner's own
-calls, each accepted only on this PR's merge (§4.9, §4.3, §4.11).
+approver. OD-GSP-GATES-001-005 (§4.9), -006 (§4.3), -007 (§4.11) and
+-008 (§4.9) are the owner's own calls, each accepted only on this PR's
+merge.
 **Related specifications:** ENS-GSP-HARD-001 (FR-005/FR-006 wall clocks,
 FR-018/FR-019 gate incidents), ENS-GSP-PROV-001 (FR-010 to FR-013
 `gsp clean`, and §4.6 FR-024-FR-028, the gate suite's own
@@ -191,6 +196,27 @@ failure is reported and never fails the gate it precedes (FR-042);
 suite's own real one (FR-044). `baseline`'s own work directory
 (FR-008) is unchanged: this trigger is `run_gates`'s own entry alone.
 
+An eleventh change, to FR-025 and FR-016, and new §4.9 rows FR-045 and
+FR-046, arrived in v1.0.23 from issue #403: the 30-minute bound FR-025
+set, and the 1800 s `GSP_CI_GATE_WAIT` default OD-GSP-GATES-001-007
+derived from it, both assumed the suite's own ~16-minute figure, which
+has since grown to a 27.7-minute median (§2). A run crossing 30
+minutes was cancelled and read as a red gate on a suite that had not
+actually failed. FR-025's bound now tracks that measured median, with
+`GSP_CI_GATE_WAIT` restated to follow it rather than fixed on its own
+(OD-GSP-GATES-001-008); FR-016's block assembly now carries the
+`### ci_result:` line FR-037 already writes, so a round reading a
+cancelled-by-timeout CI run can tell it apart from one that failed on
+its own merits without a second detection mechanism (Skeptic ask
+7e2870acdc27, point 1). Splitting the suite's 34 sub-suites over
+parallel jobs is named and declined, not adopted, for the reason
+FR-045 states (Skeptic ask 7e2870acdc27, point 2): requirement 1's
+bound is settled as one job's own figure first, so a later amendment
+that shards has a settled per-job shape to extend rather than an
+ambiguous shared constant. Neither FR-025 nor FR-016 changes any
+arithmetic in `run_gates` or `failing_set`; this is §4.9's and §4.5's
+own figures and lines, not a new mechanism.
+
 ### 0.2 Normative language
 
 MUST, MUST NOT, SHOULD and MAY carry their ENS-SDS-001 meanings. Every
@@ -277,9 +303,10 @@ one-day prune and the `bash tests/run` default are the problem
 statement's own numbers; the per-gate budget for
 `agabuza/goose-config` is now OD-GSP-GATES-001-006's 2400 s (§4.3),
 not the problem statement's 900 s, which every other repository keeps;
-§4.9's 30-minute job budget, its `ubuntu-latest` runner and its tool
-list are read from the suite and from the local gate's own wall clock
-(§2).
+§4.9's job budget — now OD-GSP-GATES-001-008's 56 minutes, revised
+from the problem statement's 30 — its `ubuntu-latest` runner and its
+tool list are read from the suite and from the local gate's own wall
+clock (§2).
 OD-GSP-HARD-001-001 is `accepted` (owner,
 2026-10-20) on `goose_run`'s per-role timeouts; it does not govern
 `GSP_GATE_TIMEOUT`, which is a new budget over a gate process, not over
@@ -606,6 +633,24 @@ Read on `main` at `e7e661c` on 2026-12-26, for issue #375:
   ENS-GSP-COCKPIT-001 FR-034 strips it, among others, from the
   environment `wake` hands a launcher.
 
+Read from `gh issue view 403` on 2026-12-30, for issue #403:
+
+- The suite `bash tests/run` sources has grown to about 5,450 checks.
+  Successful gate runs measure a 27.7-minute median from 27 Dec
+  (n=49), against a 16.9-minute median before that date (n=99); the
+  longest successful run measured 57.6 minutes including queueing.
+  Not verified there: how much of 27.7 minutes is the suite and how
+  much is runner start-up.
+- A run that crosses the 30-minute bound FR-025 set is cancelled and
+  read as a red gate; the round reading it then falls back to a local
+  run of 30 to 45 minutes, the cost #386 already measured down once.
+- `gates_ensure`'s own reduction (FR-034, FR-037) already folds a
+  `CANCELLED` conclusion in with every other failing one and writes it
+  into `### ci_result: fail (<conclusion>: <count>)`; FR-016's own
+  block assembly (§4.5), read by the round and, through FR-039, by the
+  Skeptic, does not carry that line today — only `commit:`, `result:`
+  and the `GATE FAILED:`/`GATE TIMEOUT:` labels.
+
 ## 3. Scope
 
 In scope: `run_gates` and `failing_set` in `bin/gsp`; the `gates`,
@@ -632,7 +677,13 @@ already scope. From v1.0.21, also: `run_gates`'s own call into
 ENS-GSP-PROV-001's `--test-tmp` sweep entry point (FR-041 to FR-043)
 and `gsp --help`'s one added `GSP_GATES_SKIP_SWEEP` line — nothing
 else in `bin/gsp`, and no change to `libexec/gsp-clean` or to any of
-ENS-GSP-PROV-001 FR-024-FR-028's own rules.
+ENS-GSP-PROV-001 FR-024-FR-028's own rules. From v1.0.23, also: the
+`gate` job's own `timeout-minutes` value and its one new duration and
+summary-warning step (FR-025, FR-046) in `.github/workflows/gate.yml`,
+and FR-016's own block assembly where it reads one more line
+(`### ci_result:`, the one added sentence at FR-016) — nothing else in
+`bin/gsp`, and no change to `recipes/pr-review.yaml` beyond what
+v1.0.4 already scopes.
 
 Out of scope: `bin/gsp` outside those arms, every other recipe, the root
 `README.md` (ENS-GSP-CORPUS-001 §0.3 holds it for a later unit), and the
@@ -644,7 +695,10 @@ from v1.0.19 too: FR-039 names the companion change ENS-GSP-SKEPTIC-001
 needs; this PR and its implementing PR make none of it. `baseline`'s
 own work directory (FR-008) and every rule FR-024-FR-028 themselves
 state are out of scope from v1.0.21 too: the first is unchanged by
-the new call site, the second stays ENS-GSP-PROV-001's alone.
+the new call site, the second stays ENS-GSP-PROV-001's alone. Splitting
+`tests/run`'s 34 sub-suites across parallel jobs is out of scope from
+v1.0.23 too (FR-045): the single `gate` job stays as it is, and so does
+the single `gate-result` required-check name (FR-026).
 
 ## 4. Requirements
 
@@ -972,8 +1026,19 @@ for that commit, in place of the vitest delta — a delta FR-011 never
 computes for a log no gate wrote, so a block built from an absent
 `gates-<label>.txt` would otherwise read as a silent, unmeasured "0
 new failures" rather than "not measured this way".
+
+From v1.0.23 (issue #403): when the log carries a `### ci_result:`
+line (FR-037), part 2 MUST include it verbatim, beside `result:` and
+the `GATE FAILED:`/`GATE TIMEOUT:` labels. That line is the one way a
+round, and through FR-039 the Skeptic, can tell a run GitHub cancelled
+by its own `timeout-minutes` (`CANCELLED`) apart from one that failed
+on the suite's own merits (`FAILURE`) — FR-037 already computes and
+writes it to the log; this sentence only makes part 2 read a line it
+already had and did not carry forward. No second detection is added:
+FR-037's own `(<conclusion>: <count>)` form is the one value surfaced,
+unchanged.
 *Acceptance:* `tests/gates` drives the round's parameter assembly with a
-stubbed `goose run` and asserts, in four cases, that the recorded
+stubbed `goose run` and asserts, in five cases, that the recorded
 `gates` parameter (a) holds `bash tests/run` and the no-cached-run line
 under `GSP_REPO=agabuza/goose-config` with no gate log present; (b) for a
 fixture `gates-review-pr<pr>.log` carrying a `commit:`, `result: fail`,
@@ -982,7 +1047,10 @@ sha, `fail` and that label, and nowhere says `0 failing`; (c) for a
 fixture whose `commit:` differs from a stubbed `current_head`, carries
 the `STALE` line naming both shas; (d) for a fixture carrying
 `### source: ci` and `### result: baseline`, names the commit and
-states the result is from CI, and nowhere prints a vitest delta.
+states the result is from CI, and nowhere prints a vitest delta; (e)
+for a fixture carrying `### result: fail` and
+`### ci_result: fail (CANCELLED: 1)`, names that `ci_result:` line
+verbatim in the recorded parameter.
 
 ### 4.6 The variables are documented where they are read
 
@@ -1075,6 +1143,8 @@ exits 1 against a case-local git work tree and asserts the log carries
 | **FR-027** | The step summary carries the gate's own `ok: N` line. |
 | **FR-028** | `tests/ci` asserts each of these, so the workflow cannot rot. |
 | **FR-029** | The gate is green on the runner, and skips nothing silently. |
+| **FR-045** | Sharding the suite over jobs is declined, reason stated. |
+| **FR-046** | The step summary carries the run's duration and a 70% warning. |
 
 **FR-022.** `.github/workflows/gate.yml` MUST run `bash tests/run` from
 the repository root on `ubuntu-latest`. Its `on:` block MUST carry
@@ -1279,18 +1349,27 @@ added third path, or a computed variable each trip it.
 **FR-025.** Every job in every file under `.github/workflows/` MUST
 declare `timeout-minutes` — the rule EGM enforces in
 `tests/unit/test_ci_workflow.py`, as the assessment reports it (§2,
-not read here). The gate job's value MUST be `30`: the suite takes
-about ten minutes on the owner's host, a runner is slower than that
-laptop, and a case that hangs must cost half an hour rather than the
-six-hour default. The file MUST carry a `concurrency:` block grouping
-by workflow and `github.ref`, which MUST cancel a superseded run of the
-same PR and MUST NOT cancel a `push` run on `main`: a PR's older run is
-noise, while `main`'s history keeps one result per commit.
+not read here). From v1.0.23 (issue #403, OD-GSP-GATES-001-008) the
+gate job's value MUST be `56`, not the `30` this requirement set when
+the suite measured about ten minutes on the owner's host: successful
+runner runs now measure a 27.7-minute median (§2), and `56` is that
+figure's own stated headroom, twice the median rounded up to the next
+whole minute `timeout-minutes` accepts — not a fit to the 57.6-minute
+longest run §2 also records, which includes queueing this bound does
+not govern. Every other job in every other file keeps its own
+declared value; this requirement widens nothing but the one job
+OD-GSP-GATES-001-008 names. The file MUST carry a `concurrency:` block
+grouping by workflow and `github.ref`, which MUST cancel a superseded
+run of the same PR and MUST NOT cancel a `push` run on `main`: a PR's
+older run is noise, while `main`'s history keeps one result per
+commit.
 *Acceptance:* `tests/ci` asserts every job in every workflow file
-declares an integer `timeout-minutes` no greater than 30; that
-`concurrency.group` names both the workflow and `github.ref`; and that
-`cancel-in-progress` is not the bare literal `true` but an expression
-naming `pull_request`.
+declares an integer `timeout-minutes`; that the `gate` job's own value
+is exactly `56`; that `concurrency.group` names both the workflow and
+`github.ref`; and that `cancel-in-progress` is not the bare literal
+`true` but an expression naming `pull_request`. A further case fails
+against a copy of the workflow whose `gate` job carries `30` or any
+value other than `56`.
 
 **FR-026.** The workflow MUST carry one job whose id is stable and
 whose result is the result of every other job in the file. It MUST
@@ -1379,6 +1458,46 @@ in a checkout whose `main` ref equals that head's recipe versions and
 in a `--single-branch` clone of the same commit, which has no `main`
 ref; the PR body carries both `ok: <N>` lines and the workflow run URL
 for that head (§4.12).
+
+**FR-045.** The 34 sub-suites `bash tests/run` sources MUST NOT be
+split across parallel jobs by this amendment (issue #403 requirement
+2). Sharding them would need each shard job, and the `gate-result`
+job that already reports every other job's outcome (FR-026), to
+declare its own `timeout-minutes`; FR-025's bound is settled here only
+for the one `gate` job that exists today, against that job's own
+measured median, and a per-shard formula defined without a per-shard
+measurement would leave FR-025's own acceptance unable to say what
+bound a multi-job file must enforce (Skeptic ask 7e2870acdc27, point
+2). The required check branch protection may name stays the single
+`gate-result` name (FR-026) either way. A later amendment that shards
+`tests/run`'s sub-suites, once each shard's own run time is measured,
+supersedes this requirement; nothing here forbids one.
+*Acceptance:* `tests/ci` continues to assert exactly one job runs
+`bash tests/run` in `gate.yml`, and that `gate-result`'s `needs:`
+names every other job in the file (FR-026) — a copy of the workflow
+splitting `tests/run`'s invocation across a second job fails the
+first of those two cases, since this requirement names none as
+sharded.
+
+**FR-046.** The gate step MUST record its own wall-clock duration —
+bash's `SECONDS`, which starts at `0` for that step's own shell, read
+just before FR-027's own capture ends — and append a
+`duration: <M>m<S>s` line to `$GITHUB_STEP_SUMMARY` beside FR-027's
+`ok:`/`FAIL:` line, in the same captured-output form that line uses.
+When that duration is at least 70 percent of the `gate` job's own
+declared `timeout-minutes` (FR-025), the same step MUST also append a
+`::warning::` line naming the measured duration and the limit, so a
+run approaching its own cancellation is visible in the summary before
+GitHub cancels it, not only after (issue #403 requirement 3). Below
+that threshold no warning line is written.
+*Acceptance:* `tests/ci` asserts the gate step computes an elapsed
+value from `$SECONDS` and appends a `duration:` line to
+`$GITHUB_STEP_SUMMARY`; and drives the summary snippet over two
+captured fixtures, offline — one whose elapsed value is below 70
+percent of `56` minutes and carries no warning line, one at or above
+it and carries exactly one `::warning::` line naming both the measured
+duration and `56` — without running the gate, the same fixture-driven
+form FR-027's own case already takes.
 
 ### 4.10 The gate reuses a completed log, for both roles
 
@@ -1700,9 +1819,11 @@ local run (FR-030, FR-031), which runs it exactly once either way.
 Every obligation this document places on an implementing PR's body.
 Items 6 and 7 bind the PR that implements §4.1 to §4.8; the FR-030 row
 binds the PR that implements §4.10, layered on that same machinery;
-the two §4.11 rows bind the PR that implements §4.11, layered on that
-same `gates_ensure` machinery; every other row binds the PR that
-implements §4.9, which is a later and separate PR.
+the two §4.11 rows, and the §4.5 FR-016 row below, bind the PR that
+implements §4.11, layered on that same `gates_ensure` machinery — the
+`### ci_result:` line FR-016's row names is FR-037's own, so there is
+nothing for that row's PR to show before §4.11 exists; every other row
+binds the PR that implements §4.9, which is a later and separate PR.
 
 | Requirement | PR-body evidence |
 |---|---|
@@ -1715,14 +1836,16 @@ implements §4.9, which is a later and separate PR.
 | §4.9 FR-022 | The sha the run gated, and that it was the merge ref. |
 | §4.9 FR-022 | The base-ref fetch, and any fail-not-skip case it hit. |
 | §4.9 FR-023 | The preflight output: every entry, found or installed. |
-| §4.9 FR-025 | The `timeout-minutes` value and the run's wall clock. |
+| §4.9 FR-025 | The `timeout-minutes` value (`56`) and the run's wall clock. |
 | §4.9 FR-026 | The reporting job's name, for the owner to mark required. |
 | §4.9 FR-027 | The `ok: N checks passed` line the summary printed. |
 | §4.9 FR-029 | The two `ok: N` figures, runner and local, reconciled. |
 | §4.9 FR-029 | The `tests/continuity` guard diff; that no FR moved. |
+| §4.9 FR-046 | The `duration:` line, and the 70% warning case if it fired. |
 | §4.10 FR-030 | The head it ran against; review/fix got identical `gates`. |
 | §4.11 FR-034 | One round where the head's gate came from CI, not local. |
 | §4.11 FR-037 | One round where a red CI run was confirmed locally. |
+| §4.5 FR-016 | One round whose `gates` parameter named a `ci_result:` line. |
 | §4.11 (all) | No case already in `tests/gates` was loosened or removed. |
 
 ## 5. Non-goals
@@ -1798,11 +1921,12 @@ implements §4.9, which is a later and separate PR.
   unit makes none of it, the same way FR-022 named
   ENS-GSP-ASBUILT-001's and ENS-GSP-CONT-001's own questions without
   answering them (§0.1, eighth change).
-- A queueing-delay margin added on top of FR-036's 1800 s wait budget.
+- A queueing-delay margin added on top of FR-036's 3360 s wait budget.
   OD-GSP-GATES-001-007 names why: nothing in this corpus's evidence
-  measures GitHub Actions queueing on this account, so none is
-  assumed; a margin found necessary later is `GSP_CI_GATE_WAIT`'s
-  override, not a second number baked into the default.
+  separates GitHub Actions queueing on this account from run-phase
+  time, so none is assumed; a margin found necessary later is
+  `GSP_CI_GATE_WAIT`'s override, not a second number baked into the
+  default.
 - A fourth outcome, with its own acceptance text, for a stacked pull
   request's CI result. FR-038 folds it into the existing local-run
   path instead (§4.11, issue #375 requirement 8).
@@ -1905,4 +2029,4 @@ This specification is satisfied when:
     loosened, skipped or removed by the implementing PR; its body says
     so (§4.12).
 
-**History:** see specs/changes/, newest v1.0.22
+**History:** see specs/changes/, newest v1.0.23
