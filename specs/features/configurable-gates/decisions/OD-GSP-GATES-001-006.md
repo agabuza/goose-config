@@ -30,7 +30,7 @@ raising every other repository's default alongside it was ungrounded.
 otherwise) and the meaning of `0` (no bound) are unchanged by this
 decision; it still wins over the table for any repository.
 
-**Reasons.** 2400 s gives the measured ~16-minute run roughly 23
+**Reasons.** 2400 s gives the measured 27.7-minute run roughly 12
 minutes of margin, which is the kind of headroom the 900 s figure was
 supposed to give a shorter suite and no longer does, for the one
 repository that measurement is about. `GSP_GATE_TIMEOUT` bounds one

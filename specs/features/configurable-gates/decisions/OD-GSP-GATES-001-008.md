@@ -24,20 +24,39 @@ rounded up to the next whole minute, which `timeout-minutes` requires.
 restated as this figure's own seconds, `3360`, rather than a number
 fixed independently of it, so the two cannot drift apart again the way
 `30` and `1800` just did once the suite grew past the margin both were
-set against.
+set against. FR-046's own 70 percent warning line is read against
+this same figure, not a constant chosen on its own: 70 percent of 56
+minutes is 39.2 minutes.
 
 **Reasons.** Twice the median leaves the same kind of headroom
 OD-GSP-GATES-001-006 already gave the per-gate budget for a shorter
-figure, and clears the 57.6-minute longest run §2 records without
-assuming that one run's own queueing delay repeats every time:
-queueing happens before the job's clock starts, so it is not bounded
-by `timeout-minutes` at all, and this corpus's own evidence does not
-yet separate how much of 27.7 minutes is the suite and how much is
-runner start-up (§2, issue #403, "not verified"). Doubling the median
-is therefore a stated, round-number margin over the suite's own run
+figure, and clears the 57.6-minute longest run §2 records. The
+queueing share of that run is measured now, not assumed: across the
+four longest successful gate runs — 57.7, 56.3, 54.2 and 50.6 minutes
+from creation to completion — the gate job itself ran 29.0, 27.3, 28.4
+and 25.1 minutes, the rest being queueing, which happens before the
+job's clock starts and so is not bounded by `timeout-minutes` at all.
+`56` minutes clears every one of those four job durations, and the
+longest of them, 29.0 minutes, already ran within one minute of the
+30-minute limit this requirement replaces. This corpus's own evidence
+still does not separate how much of a job's own run is the suite and
+how much is runner start-up inside it (§2, issue #403, "not
+verified") — a different question from queueing, which precedes the
+job and is not what that line left unmeasured. Doubling the median is
+therefore a stated, round-number margin over the suite's own run
 time, not a fit to the one long outlier, which `revisit_when` leaves
 open to move again if queueing on this account turns out to need its
 own margin.
+
+`GSP_CI_GATE_WAIT` counts queueing as well as run time, being a wait
+measured from outside the job: a wait of 3360 s would still have
+expired before completion on the two longest of the four runs above,
+57.7 and 56.3 minutes, both past 56. When the wait expires on a head
+still pending, FR-038's existing fallback applies — the review call
+site runs the local gate, exactly as it does when CI cannot answer at
+all — so a run slow only from queueing is never read as a failure, it
+is only read more slowly. This is left as the figure's own proposed
+value, for the owner to accept or revise on merge.
 
 **What this still needs.** `tests/ci`'s FR-025 case, asserting the
 `gate` job's own `timeout-minutes` is exactly `56`; `tests/gates`'s

@@ -20,7 +20,7 @@ by OD-GSP-GATES-001-008. OD-GSP-GATES-001-008 is now answered too,
 `proposed` on the same terms: the gate job's `timeout-minutes` rises
 from 30 to 56, with OD-GSP-GATES-001-007's figure above following it,
 from issue #403 (§4.9).
-**Version:** 1.0.24
+**Version:** 1.0.25
 **Date:** 2026-12-31
 **Owners:** the repository owner (adoption, and the four decisions, all
 accepted 2026-10-19 under the delegation the records name); no other
@@ -209,8 +209,8 @@ actually failed. FR-025's bound now tracks that measured median, with
 cancelled-by-timeout CI run can tell it apart from one that failed on
 its own merits without a second detection mechanism (Skeptic ask
 7e2870acdc27, point 1). Splitting the suite's 34 sub-suites over
-parallel jobs is named and declined, not adopted, for the reason
-FR-045 states (Skeptic ask 7e2870acdc27, point 2): requirement 1's
+parallel jobs is named and declined, not adopted, for the reason §5
+now states (Skeptic ask 7e2870acdc27, point 2): requirement 1's
 bound is settled as one job's own figure first, so a later amendment
 that shards has a settled per-job shape to extend rather than an
 ambiguous shared constant. Neither FR-025 nor FR-016 changes any
@@ -697,7 +697,7 @@ own work directory (FR-008) and every rule FR-024-FR-028 themselves
 state are out of scope from v1.0.21 too: the first is unchanged by
 the new call site, the second stays ENS-GSP-PROV-001's alone. Splitting
 `tests/run`'s 34 sub-suites across parallel jobs is out of scope from
-v1.0.23 too (FR-045): the single `gate` job stays as it is, and so does
+v1.0.23 too (§5): the single `gate` job stays as it is, and so does
 the single `gate-result` required-check name (FR-026).
 
 ## 4. Requirements
@@ -1143,8 +1143,11 @@ exits 1 against a case-local git work tree and asserts the log carries
 | **FR-027** | The step summary carries the gate's own `ok: N` line. |
 | **FR-028** | `tests/ci` asserts each of these, so the workflow cannot rot. |
 | **FR-029** | The gate is green on the runner, and skips nothing silently. |
-| **FR-045** | Sharding the suite over jobs is declined, reason stated. |
 | **FR-046** | The step summary carries the run's duration and a 70% warning. |
+
+`FR-045` is not used: the declined sharding it once stated as a
+requirement is now §5's non-goal, with its reasoning kept there.
+`FR-046` keeps its own number.
 
 **FR-022.** `.github/workflows/gate.yml` MUST run `bash tests/run` from
 the repository root on `ubuntu-latest`. Its `on:` block MUST carry
@@ -1458,26 +1461,6 @@ in a checkout whose `main` ref equals that head's recipe versions and
 in a `--single-branch` clone of the same commit, which has no `main`
 ref; the PR body carries both `ok: <N>` lines and the workflow run URL
 for that head (§4.12).
-
-**FR-045.** The 34 sub-suites `bash tests/run` sources MUST NOT be
-split across parallel jobs by this amendment (issue #403 requirement
-2). Sharding them would need each shard job, and the `gate-result`
-job that already reports every other job's outcome (FR-026), to
-declare its own `timeout-minutes`; FR-025's bound is settled here only
-for the one `gate` job that exists today, against that job's own
-measured median, and a per-shard formula defined without a per-shard
-measurement would leave FR-025's own acceptance unable to say what
-bound a multi-job file must enforce (Skeptic ask 7e2870acdc27, point
-2). The required check branch protection may name stays the single
-`gate-result` name (FR-026) either way. A later amendment that shards
-`tests/run`'s sub-suites, once each shard's own run time is measured,
-supersedes this requirement; nothing here forbids one.
-*Acceptance:* `tests/ci` continues to assert exactly one job runs
-`bash tests/run` in `gate.yml`, and that `gate-result`'s `needs:`
-names every other job in the file (FR-026) — a copy of the workflow
-splitting `tests/run`'s invocation across a second job fails the
-first of those two cases, since this requirement names none as
-sharded.
 
 **FR-046.** The gate step MUST record its own wall-clock duration —
 bash's `SECONDS`, which starts at `0` for that step's own shell, read
@@ -1930,6 +1913,19 @@ binds the PR that implements §4.9, which is a later and separate PR.
 - A fourth outcome, with its own acceptance text, for a stacked pull
   request's CI result. FR-038 folds it into the existing local-run
   path instead (§4.11, issue #375 requirement 8).
+- Sharding `tests/run`'s 34 sub-suites across parallel jobs (issue
+  #403 requirement 2). Each shard job, and the `gate-result` job that
+  already reports every other job's outcome (FR-026), would need its
+  own `timeout-minutes`; FR-025's bound is settled here only for the
+  one `gate` job that exists today, against that job's own measured
+  median, and a per-shard formula defined without a per-shard
+  measurement would leave FR-025's own acceptance unable to say what
+  bound a multi-job file must enforce (Skeptic ask 7e2870acdc27, point
+  2). The required check branch protection may name stays the single
+  `gate-result` name (FR-026) either way. A later amendment that
+  shards `tests/run`'s sub-suites, once each shard's own run time is
+  measured, is free to add it; nothing here forbids one. No test
+  asserts the absence of job splitting.
 
 ## 6. Success metric
 
@@ -2029,4 +2025,4 @@ This specification is satisfied when:
     loosened, skipped or removed by the implementing PR; its body says
     so (§4.12).
 
-**History:** see specs/changes/, newest v1.0.24
+**History:** see specs/changes/, newest v1.0.25
