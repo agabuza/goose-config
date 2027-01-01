@@ -1046,7 +1046,7 @@ d=$(cifault fr046c -e 's#^            limit_min=56$#            limit_min=30#')
 cck FR-046 "$d" >/dev/null 2>&1 \
   && fail "FR-046 accepts a threshold naming a limit the job does not"; ok
 # the elapsed value taken from something other than this step's shell
-d=$(cifault fr046d -e 's#^            elapsed=\$SECONDS$#            elapsed=0#')
+d=$(cifault fr046d -e 's#elapsed=\$SECONDS#elapsed=0#')
 cck FR-046 "$d" >/dev/null 2>&1 \
   && fail "FR-046 accepts an elapsed value not read from \$SECONDS"; ok
 
