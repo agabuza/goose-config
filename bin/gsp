@@ -6329,9 +6329,10 @@ case_merge_only_pending() {   # <pr> <done> <cap> <ccap>
     ready) ;;
     *) return 1 ;;
   esac
-  # Read by `review)` once the clone is synced: the head the plan must
-  # measure against, and the streak and bound the admission row names.
-  CAP_ACK=$ack
+  # Read by `review)` once the clone is synced: the streak the admission
+  # row names. The head the plan measures against is not carried here -
+  # `review)` reads AMEND-001 FR-004's own `ready_ack_sha`, the one this
+  # arm deliberately leaves to it.
   CAP_STREAK=$streak
   return 0
 }
