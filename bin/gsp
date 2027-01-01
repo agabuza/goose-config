@@ -6371,6 +6371,9 @@ case_round_cap_refuse() {   # <pr> <done> <cap> <ccap> <capline>
 
 case_round_cap() {   # case_round_cap <pr>
   local pr=$1 done_n cap st=0 ccap capline
+  # FR-040: cleared on every call, so a deferral is never inherited from
+  # a PR this invocation already looked at.
+  CAP_MERGE_ONLY=0
   [[ -n ${CASE_LIB:-} && -r ${CASE_LIB:-} ]] || return 0
   cap=${GSP_CASE_ROUND_CAP:-$CASE_ROUND_CAP_DEFAULT}
   ccap=${GSP_CASE_CHURN_CAP:-$CASE_CHURN_CAP_DEFAULT}
@@ -6401,23 +6404,18 @@ case_round_cap() {   # case_round_cap <pr>
   # clone finishes the decision; every other caller treats 2 as "allowed"
   # and leaves it to the `gsp review` child it is about to spawn.
   if case_merge_only_pending "$pr" "$done_n" "$cap" "$ccap"; then
+    # Deferred, so this returns 0 - "another round is allowed" - and
+    # says so in CAP_MERGE_ONLY rather than in a third return code.
+    # Every caller but `review)` drives its rounds through a `gsp
+    # review` child, and that child runs this same check over the same
+    # per-PR state and takes the refusal itself if the plan says the
+    # round is not merge-only after all; none of them needs to know.
+    CAP_MERGE_ONLY=1
     CAP_DONE=$done_n; CAP_CAP=$cap; CAP_CHURN=$ccap; CAP_LINE=$capline
-    return 2
+    return 0
   fi
   case_round_cap_refuse "$pr" "$done_n" "$cap" "$ccap" "$capline"
   return 1
-}
-
-# FR-010/FR-040: 0 while another round is allowed, for the callers that
-# do not own the review clone. FR-040's deferred decision (2) counts as
-# allowed here: `loop`, `build` and `feature` each drive their rounds
-# through a `gsp review` child, and that child runs this same cap check
-# over the same per-PR state and takes the refusal itself if the plan
-# says the round is not merge-only after all.
-case_round_cap_ok() {   # case_round_cap_ok <pr>
-  local st=0
-  case_round_cap "$1" || st=$?
-  (( st == 0 || st == 2 ))
 }
 
 # ============================================================================
@@ -9813,9 +9811,8 @@ review)
   # decision below, at `merge_only_pending`. A parked PR, a missing
   # `ready_ack`, FR-042's ended cycle and FR-043's spent bound are all
   # already refused above, so nothing is cloned for any of them.
-  merge_only_pending=0
-  case_round_cap "$pr" || merge_only_pending=$?
-  (( merge_only_pending == 0 || merge_only_pending == 2 )) || exit 4
+  case_round_cap "$pr" || exit 4
+  merge_only_pending=${CAP_MERGE_ONLY:-0}
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
   #
@@ -9964,7 +9961,7 @@ review)
   #
   # Any other outcome is refused exactly as today, with no further
   # attempt made: the exemption is `lines=0` only.
-  if (( merge_only_pending == 2 )); then
+  if (( merge_only_pending == 1 )); then
     if [[ $amend_decision == amendment && $amend_lines == 0 ]]; then
       uncounted_mark "$pr" "$r" "$amend_lines" "$amend_ack_sha"
       note "#$pr: round $r is a merge-only round - the head moved only" \
@@ -11570,7 +11567,7 @@ build)
     # not this invocation's $i. Four loop drivers each defaulted their own
     # local max=3 and each reset it to zero on re-entry, which is how the
     # 2026-09-23..30 baseline reached 4, 5, 6 and 7 rounds on six PRs.
-    case_round_cap_ok "$pr" || exit 4
+    case_round_cap "$pr" || exit 4
     say ""; say "--- round $i/$max on #$pr ---"
     "$0" review "$pr" 2>&1 | tee -a "$LOG" || halt "the reviewer failed"
     ff=$(latest_findings "$pr") || halt "the reviewer produced no findings file"
@@ -12574,7 +12571,7 @@ feature)
   # ---- steps 6: the review round ------------------------------------------
   say ""; say "--- step 6: review round (up to $max) ---"
   for i in $(seq 1 "$max"); do
-    case_round_cap_ok "$ipr" || exit 4   # FR-010, per-PR, not per-invocation
+    case_round_cap "$ipr" || exit 4   # FR-010, per-PR, not per-invocation
     say ""; say "--- review $i/$max on #$ipr ---"
     "$0" review "$ipr" 2>&1 | tee -a "$LOG" || halt "the reviewer failed"
     ff=$(latest_findings "$ipr") || halt "the reviewer produced no findings file"
@@ -14296,7 +14293,7 @@ loop)
     # The cap they both answer to is the PR's own cumulative round count,
     # read from the case file, so the SECOND invocation refuses where the
     # first left off instead of granting $max fresh rounds.
-    case_round_cap_ok "$pr" || exit 4
+    case_round_cap "$pr" || exit 4
     GSP_REVIEW_BRANCH="$lp_br" "$0" review "$pr"
     f=$(latest_findings "$pr")
     if verdict_is_ready_or_decide "$f"; then
