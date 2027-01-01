@@ -6289,6 +6289,12 @@ reason=${GSP_CASE_ROUND_CAP_GRANT_REASON:-}"
 # no clone is synced and no plan is computed for one.
 case_merge_only_admit() {   # case_merge_only_admit <pr> <done> <cap> <ccap>
   local pr=$1 done_n=$2 cap=$3 ccap=$4 ack line state streak r head
+  # ENS-GSP-AMEND-001 FR-007's one escape hatch, honoured here for the
+  # same reason `review)`'s own selection honours it: with the amendment
+  # machinery disabled, libexec/gsp-amendment is never invoked at all,
+  # and a decision FR-040 can only reach THROUGH that plan is not one
+  # this arm may reach without it.
+  [[ ${GSP_AMEND_DISABLE:-0} != 1 ]] || return 1
   # No `ready_ack` at all is refused exactly as today, with FR-004's own
   # plan call never made (FR-040's third acceptance).
   ack=$(ready_ack_sha "$pr")

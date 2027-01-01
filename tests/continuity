@@ -4076,6 +4076,371 @@ $(tail -25 "$c33d/out")"; ok
   || fail "FR-033 specloop logged a refused grant"; ok
 unset GH_FILES
 
+# --- FR-040..FR-043: a merge-only round is not counted (v1.0.36) ------
+# §7 items 30-33. Two more fixture PRs on the shared bare origin: #94's
+# head moved ONLY by merging the base (AMEND-001's plan reports
+# `lines=0`), #95's moved by 40 lines of the PR's own (within the
+# amendment budget, but not zero). Every case drives `gsp review`
+# against a cache already AT its cap, which is the one state §4.10
+# speaks about.
+git -C "$FR/seed" fetch -q origin dev
+MO_TIP=$(git -C "$FR/seed" rev-parse origin/dev)
+
+# #94: one own commit, then the base advances and the branch merges it.
+git -C "$FR/seed" checkout -q -B mo/pr94 "$MO_TIP"
+printf 'the own work\n' > "$FR/seed/mo94.txt"
+git -C "$FR/seed" add mo94.txt
+git -C "$FR/seed" commit -qm "the PR's own commit"
+MO_READY=$(git -C "$FR/seed" rev-parse HEAD)
+advance_dev 2
+git -C "$FR/seed" checkout -q mo/pr94
+git -C "$FR/seed" merge -q --no-ff -m "merge the base in" dev
+MO_HEAD=$(git -C "$FR/seed" rev-parse HEAD)
+[[ $MO_HEAD != "$MO_READY" ]] || fail "FR-040 the merge fixture did not move"
+git -C "$FR/seed" push -q origin "HEAD:refs/pull/94/head"
+git -C "$FR/seed" push -q -f origin mo/pr94
+
+# #95: one own commit, then 40 more lines of its own and no merge at all.
+git -C "$FR/seed" checkout -q -B mo/pr95 "$MO_TIP"
+printf 'the own work\n' > "$FR/seed/mo95.txt"
+git -C "$FR/seed" add mo95.txt
+git -C "$FR/seed" commit -qm "the PR's own commit"
+MO95_READY=$(git -C "$FR/seed" rev-parse HEAD)
+for _i in $(seq 1 40); do printf 'line %s\n' "$_i" >> "$FR/seed/mo95.txt"; done
+unset _i
+git -C "$FR/seed" commit -qam "forty lines of its own"
+MO95_HEAD=$(git -C "$FR/seed" rev-parse HEAD)
+git -C "$FR/seed" push -q origin "HEAD:refs/pull/95/head"
+git -C "$FR/seed" push -q -f origin mo/pr95
+git -C "$FR/seed" checkout -q dev
+
+# mo_ack <cache> <pr> <sha> : #52's ready_ack, in ready_ack_write's shape.
+mo_ack() {
+  printf 'verdict=READY\nsha=%s\nacked=%s\n' "$3" "$(date -Is)" \
+    > "$1/ready-ack-pr$2"
+}
+
+# mo_case <cache> <pr> <ack> [counted] [verdict] : FR-040/FR-041's own
+# fixture state. <counted> counted rounds (default 3, so the default cap
+# is exactly spent), of which the LAST is a scoped round that answers
+# <verdict> (default READY) and defers one out-of-diff MINOR (FR-027) -
+# so the case file carries one `deferred` entry and no `open` or
+# `refused` finding of any severity. Plus a ready_ack at <ack>.
+mo_case() {
+  local c=$1 pr=$2 ack=$3 last=${4:-3} verdict=${5:-READY} n
+  mkdir -p "$c"
+  for (( n = 1; n < last; n++ )); do
+    round "$c" "$pr" "$n" <<EOF
+## Verdict
+\`ISSUES: 0\`
+
+## Findings
+none
+EOF
+  done
+  round "$c" "$pr" "$last" <<EOF
+## Verdict
+\`$verdict\`
+
+## Findings
+
+### F1 - MINOR - an unrelated nit this fix never touched
+- **Where:** \`docs/REFERENCE.md:40\`
+- **Rule:** FR-027
+- **What:** outside the diff.
+EOF
+  printf 'bin/gsp\n' > "$c/pr$pr-round$last.scope"
+  PATH="$K/bin:$PATH" GH_FAIL=1 kc "$c" "$pr" build --repo f/r \
+    >/dev/null 2>&1
+  mo_ack "$c" "$pr" "$ack"
+}
+
+# mo_round <cache> <pr> <round> : one ordinary COUNTED round file that
+# found nothing - no marker beside it.
+mo_round() {
+  round "$1" "$2" "$3" <<'EOF'
+## Verdict
+`READY`
+
+## Findings
+none
+EOF
+}
+
+# mo_uncount <cache> <pr> <round> <ack> : one round already RECORDED
+# uncounted - the round file FR-040 says such a round still writes, plus
+# the marker `case_round_cap` wrote when it admitted it.
+mo_uncount() {
+  mo_round "$1" "$2" "$3"
+  printf 'round=%s\nlines=0\nack=%s\n' "$3" "$4" \
+    > "$1/pr$2-round$3.uncounted"
+}
+
+# mo_review <cache> <pr> <branch> <head> [env...] : `gsp review` in the
+# fixture, pointed at one of the two PRs above.
+# Each trailing KEY=VALUE is exported in a subshell rather than handed
+# to `env`: `gspq` is a shell function, and `env` runs a program.
+mo_review() {
+  local c=$1 pr=$2 br=$3 head=$4; shift 4
+  (
+    export GH_BRANCH="$br" GH_HEAD_OID="$head" IO_HEAD="$head"
+    local kv
+    for kv in "$@"; do export "${kv?}"; done
+    gspq "$c" review "$pr"
+  )
+}
+
+# §7 item 30, first half: at the cap, with a ready_ack and a plan that
+# reports `lines=0`, a fourth round is admitted, runs through the
+# amendment-light recipe, and lands in `uncounted_rounds` instead of
+# being counted. §7 item 31's first half rides the same fixture: the
+# park check does not fire on one deferred MINOR after a READY round.
+c40="$K/c-fr040"; newcache "$c40"
+mo_case "$c40" 94 "$MO_READY"
+mo_review "$c40" 94 mo/pr94 "$MO_HEAD" >"$c40/out" 2>&1 \
+  || fail "FR-040 the merge-only round was refused: $(tail -30 "$c40/out")"
+grep -q 'is a merge-only round' "$c40/out" \
+  || fail "FR-040 no merge-only note: $(tail -30 "$c40/out")"; ok
+[[ -r "$c40/pr94-round4.md" ]] \
+  || fail "FR-040 the admitted round wrote no findings file"; ok
+grep -q '/pr-review-amendment\.yaml"' "$c40/goose.argv" \
+  || fail "FR-040 the admitted round did not run the amendment recipe"; ok
+python3 - "$c40/case/pr94.json" <<'PY' || fail "FR-040 uncounted_rounds"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+assert d["uncounted_rounds"] == [{"round": 4, "lines": 0}], \
+    d["uncounted_rounds"]
+# FR-041's own half of this fixture: one deferred entry, and not one
+# open or refused finding anywhere on the record.
+assert len(d["deferred"]) == 1, d["deferred"]
+assert [f for f in d["findings"] if f["status"] in ("open", "refused")] \
+    == [], d["findings"]
+PY
+ok
+# ...and FR-010's own total is unmoved: four round files on disk, three
+# counted rounds. Read off the refusal itself, with AMEND-001's escape
+# hatch set so the admission path is not taken a second time.
+rc=0
+mo_review "$c40" 94 mo/pr94 "$MO_HEAD" GSP_AMEND_DISABLE=1 \
+  >"$c40/total" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] \
+  || fail "FR-040 the disabled-amendment round exited $rc, want 4"; ok
+grep -qF 'has had 3 review round(s)' "$c40/total" \
+  || fail "FR-040 the counted total moved: $(tail -20 "$c40/total")"; ok
+
+# §7 item 30, second half: `lines` above 0 is refused exactly as it is
+# on `main` today - the exemption is `lines=0` only.
+c40b="$K/c-fr040b"; newcache "$c40b"
+mo_case "$c40b" 95 "$MO95_READY"
+rc=0
+mo_review "$c40b" 95 mo/pr95 "$MO95_HEAD" >"$c40b/out" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] || fail "FR-040 a 40-line own delta was admitted"; ok
+grep -q 'not a merge-only round' "$c40b/out" \
+  || fail "FR-040 no refusal note: $(tail -20 "$c40b/out")"; ok
+grep -q 'lines=40' "$c40b/out" \
+  || fail "FR-040 the refusal does not name the plan's own figure: \
+$(tail -20 "$c40b/out")"; ok
+[[ ! -e "$c40b/pr95-round4.md" ]] \
+  || fail "FR-040 the refused round reviewed anyway"; ok
+
+# FR-040's third acceptance: no ready_ack at all is the same refusal,
+# with FR-004's own plan call never made - which is provable from the
+# review clone, because that call cannot happen without one.
+c40c="$K/c-fr040c"; newcache "$c40c"
+mo_case "$c40c" 94 "$MO_READY"
+rm -f "$c40c/ready-ack-pr94"
+rc=0
+mo_review "$c40c" 94 mo/pr94 "$MO_HEAD" >"$c40c/out" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] || fail "FR-040 a PR with no ready_ack was admitted"; ok
+[[ ! -d "$c40c/reviews/review-pr94" ]] \
+  || fail "FR-040 the plan was reached with no ready_ack on file"; ok
+
+# §7 item 31, second half: the same fixture carrying one OPEN MAJOR is
+# still parked, and FR-040's admission - which only answers "is this
+# round's plan lines=0" - is never reached.
+c41b="$K/c-fr041b"; newcache "$c41b"
+mo_case "$c41b" 94 "$MO_READY"
+python3 - "$c41b/case/pr94.json" <<'PY' || fail "FR-041 open-MAJOR fixture"
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+d["findings"].append({
+    "id": "F-ma0001", "severity": "MAJOR", "status": "open",
+    "first_round": 3, "last_seen": 3, "new_scope": True,
+    "clause": "FR-041", "where": "bin/gsp:11",
+    "what": "an open MAJOR beside the deferred entry."})
+json.dump(d, open(p, "w", encoding="utf-8"), indent=2)
+PY
+rc=0
+mo_review "$c41b" 94 mo/pr94 "$MO_HEAD" >"$c41b/out" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] || fail "FR-041 an open MAJOR did not park the PR"; ok
+[[ -r "$c41b/case/pr94-escalation.md" ]] \
+  || fail "FR-041 no escalation file on the parked PR"; ok
+[[ ! -d "$c41b/reviews/review-pr94" ]] \
+  || fail "FR-041 FR-040's admission was reached on a parked PR"; ok
+
+# FR-041's third acceptance: the narrowing is READY-scoped only. Same
+# single deferred MINOR, same absence of any open or refused finding,
+# but the last counted round answered ISSUES - so the park still fires
+# exactly as it does on `main` today.
+c41c="$K/c-fr041c"; newcache "$c41c"
+mo_case "$c41c" 94 "$MO_READY" 3 "ISSUES: 0"
+rc=0
+mo_review "$c41c" 94 mo/pr94 "$MO_HEAD" >"$c41c/out" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] \
+  || fail "FR-041 a last counted ISSUES round was unparked"; ok
+[[ -r "$c41c/case/pr94-escalation.md" ]] \
+  || fail "FR-041 no escalation file after an ISSUES round"; ok
+[[ ! -d "$c41c/reviews/review-pr94" ]] \
+  || fail "FR-041 the deferred-alone narrowing fired on an ISSUES round"; ok
+
+# §7 item 32: a MAJOR the uncounted round's own reviewer raises lands in
+# `findings` as an ordinary open item, the round stays in
+# `uncounted_rounds`, and FR-010's total is still 3.
+cat > "$K/mo-major.txt" <<'EOF'
+goose is ready
+## Verdict
+`ISSUES: 1`
+
+## Findings
+
+### F1 - MAJOR - the merge exposed a call the base had renamed
+- **Where:** `bin/gsp:11`
+- **Rule:** FR-042
+- **What:** the merge broke it.
+EOF
+c42="$K/c-fr042"; newcache "$c42"
+mo_case "$c42" 94 "$MO_READY"
+mo_review "$c42" 94 mo/pr94 "$MO_HEAD" GOOSE_SAY="$K/mo-major.txt" \
+  >"$c42/out" 2>&1 \
+  || fail "FR-042 the merge-only round failed: $(tail -30 "$c42/out")"
+python3 - "$c42/case/pr94.json" <<'PY' || fail "FR-042 the finding stands"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+got = [f for f in d["findings"]
+       if f["severity"] == "MAJOR" and f["first_round"] == 4]
+assert got, d["findings"]
+assert got[0]["status"] == "open", got[0]
+assert d["uncounted_rounds"] == [{"round": 4, "lines": 0}], \
+    d["uncounted_rounds"]
+PY
+ok
+rc=0
+mo_review "$c42" 94 mo/pr94 "$MO_HEAD" GSP_AMEND_DISABLE=1 \
+  >"$c42/total" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] || fail "FR-042 the disabled round exited $rc, want 4"; ok
+grep -qF 'has had 3 review round(s)' "$c42/total" \
+  || fail "FR-042 the counted total moved: $(tail -20 "$c42/total")"; ok
+# Round 5, with no further ready_ack written between 4 and 5: counted
+# normally, exactly as a round with no ready_ack on file at all. With
+# the MAJOR still open that is FR-011's own park; once the fixer has
+# marked it fixed it is FR-042's own end-of-exemption, and the refusal
+# names it.
+rc=0
+mo_review "$c42" 94 mo/pr94 "$MO_HEAD" >"$c42/r5" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] || fail "FR-042 round 5 was admitted with the MAJOR open"; ok
+[[ ! -e "$c42/pr94-round5.md" ]] || fail "FR-042 round 5 ran anyway"; ok
+python3 - "$c42/case/pr94.json" <<'PY' || fail "FR-042 fixed-MAJOR fixture"
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p, encoding="utf-8"))
+for f in d["findings"]:
+    f["status"] = "fixed"
+json.dump(d, open(p, "w", encoding="utf-8"), indent=2)
+PY
+rc=0
+mo_review "$c42" 94 mo/pr94 "$MO_HEAD" >"$c42/r5b" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] \
+  || fail "FR-042 the exemption was renewed inside the same READY cycle"; ok
+grep -q 'BLOCKER/MAJOR was raised inside an uncounted' "$c42/r5b" \
+  || fail "FR-042 the refusal does not name its own reason: \
+$(tail -20 "$c42/r5b")"; ok
+[[ ! -e "$c42/pr94-round5.md" ]] \
+  || fail "FR-042 round 5 ran after the fix was recorded"; ok
+
+# §7 item 33, first half: FR-010's own cap worth of CONSECUTIVE
+# uncounted rounds is the whole bound, and the next would-be merge-only
+# round is counted normally even though its plan still reports lines=0.
+c43="$K/c-fr043"; newcache "$c43"
+mo_case "$c43" 94 "$MO_READY"
+for _n in 4 5 6; do mo_uncount "$c43" 94 "$_n" "$MO_READY"; done
+unset _n
+rc=0
+mo_review "$c43" 94 mo/pr94 "$MO_HEAD" >"$c43/out" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] \
+  || fail "FR-043 a fourth consecutive merge-only round was admitted"; ok
+grep -q 'consecutive uncounted merge-only round' "$c43/out" \
+  || fail "FR-043 the refusal does not name its own bound: \
+$(tail -20 "$c43/out")"; ok
+[[ ! -e "$c43/pr94-round7.md" ]] || fail "FR-043 round 7 ran anyway"; ok
+# Three uncounted rounds on disk and the counted total still reads 3.
+grep -qF 'has had 3 review round(s)' "$c43/out" \
+  || fail "FR-043 an uncounted round was counted: $(tail -20 "$c43/out")"; ok
+# The bound is read from FR-010's own cap and from nowhere else: the
+# `exempt=` line names it, and it moves with that cap alone.
+EX=$(kc "$c43" 94 cap --rounds-done 3 --cap 3 --churn-cap 2 \
+       --ack "$MO_READY") || true
+[[ $(sed -n '2p' <<<"$EX") == 'exempt=bound streak=3 bound=3' ]] \
+  || fail "FR-043 the exempt line at cap 3: $EX"; ok
+EX=$(kc "$c43" 94 cap --rounds-done 5 --cap 5 --churn-cap 2 \
+       --ack "$MO_READY") || true
+[[ $(sed -n '2p' <<<"$EX") == 'exempt=ready streak=3 bound=5' ]] \
+  || fail "FR-043 the exempt line at cap 5: $EX"; ok
+# ...and `cap` without `--ack` prints exactly the one line it always did.
+[[ $(kc "$c43" 94 cap --rounds-done 3 --cap 3 --churn-cap 2 \
+       | wc -l) -eq 1 ]] \
+  || fail "FR-040 \`cap\` grew a second line for every caller"; ok
+
+# §7 item 33, second half, part one: a cap FR-015 raised to 5 is the
+# bound too - the same fixture state that is refused at the default 3 is
+# admitted at 5, with no second number anywhere.
+c43b="$K/c-fr043b"; newcache "$c43b"
+mo_case "$c43b" 94 "$MO_READY" 5
+for _n in 6 7 8; do mo_uncount "$c43b" 94 "$_n" "$MO_READY"; done
+unset _n
+rc=0
+mo_review "$c43b" 94 mo/pr94 "$MO_HEAD" >"$c43b/out3" 2>&1 || rc=$?
+[[ $rc -eq 4 ]] || fail "FR-043 the default bound of 3 did not hold"; ok
+grep -q 'consecutive uncounted merge-only round' "$c43b/out3" \
+  || fail "FR-043 no bound note at the default cap: \
+$(tail -20 "$c43b/out3")"; ok
+mo_review "$c43b" 94 mo/pr94 "$MO_HEAD" \
+  GSP_CASE_ROUND_CAP=5 \
+  GSP_CASE_ROUND_CAP_REASON="a stacked PR re-merging its base" \
+  >"$c43b/out5" 2>&1 \
+  || fail "FR-043 the bound is not the raised cap: $(tail -30 "$c43b/out5")"
+grep -q 'is a merge-only round' "$c43b/out5" \
+  || fail "FR-043 no merge-only note at cap 5: $(tail -20 "$c43b/out5")"; ok
+[[ -r "$c43b/pr94-round9.md" ]] \
+  || fail "FR-043 the admitted round wrote no findings file"; ok
+
+# §7 item 33, second half, part two: one counted round between two
+# merge-only ones resets the run. Five uncounted rounds on this PR, but
+# only two of them in a row, so the next merge-only round is admitted -
+# without the reset the bound of 3 would have refused it.
+c43c="$K/c-fr043c"; newcache "$c43c"
+mo_case "$c43c" 94 "$MO_READY"
+for _n in 4 5 6; do mo_uncount "$c43c" 94 "$_n" "$MO_READY"; done
+mo_round "$c43c" 94 7
+for _n in 8 9; do mo_uncount "$c43c" 94 "$_n" "$MO_READY"; done
+unset _n
+mo_review "$c43c" 94 mo/pr94 "$MO_HEAD" >"$c43c/out" 2>&1 \
+  || fail "FR-043 the counted round did not reset the run: \
+$(tail -30 "$c43c/out")"
+grep -q 'is a merge-only round' "$c43c/out" \
+  || fail "FR-043 no merge-only note after a reset: \
+$(tail -20 "$c43c/out")"; ok
+[[ -r "$c43c/pr94-round10.md" ]] \
+  || fail "FR-043 the admitted round wrote no findings file"; ok
+python3 - "$c43c/case/pr94.json" <<'PY' || fail "FR-043 the reset record"
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+got = [u["round"] for u in d["uncounted_rounds"]]
+assert got == [4, 5, 6, 8, 9, 10], got
+PY
+ok
+unset -f mo_ack mo_case mo_round mo_uncount mo_review
+
 # --- the acceptance conditions this suite can check itself (§7) ------
 # 6. every recipe this unit touches moved its version off main's value
 #    (H-03) - the two §4.1 touched, and the two more §4.5 added. Read
@@ -4149,6 +4514,13 @@ for path in sorted(glob.glob(os.path.join(sys.argv[1], "*", "case",
     # FR-030: a churn total of its own, and only ever rounds >= 2.
     for n in d.get("churn_rounds") or []:
         assert isinstance(n, int) and n >= 2, (path, n)
+    # FR-040 (v1.0.36): the uncounted record's own shape - `round` and
+    # `lines`, nothing else, and `lines` is 0 on every entry there is,
+    # because `lines == 0` is the whole of what earns the exemption.
+    for u in d.get("uncounted_rounds") or []:
+        assert set(u) == {"round", "lines"}, (path, set(u))
+        assert isinstance(u["round"], int) and u["round"] >= 2, (path, u)
+        assert u["lines"] == 0, (path, u)
     seen += 1
 assert seen >= 8, "only %d fixture case files were checked" % seen
 print("validated %d case files" % seen, file=sys.stderr)
