@@ -32,10 +32,16 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-latest
-    # FR-025: the suite takes about ten minutes on the owner's host, a
-    # runner is slower than that laptop, and a case that hangs must
-    # cost half an hour rather than the six-hour default.
-    timeout-minutes: 30
+    # FR-025 (v1.0.23, issue #403, OD-GSP-GATES-001-008): 56 minutes,
+    # not the 30 this job carried while the suite measured about ten
+    # minutes on the owner's host. Successful runner runs now measure a
+    # 27.7-minute median, and 56 is that figure's own headroom - twice
+    # the median, rounded up to the whole minute this key accepts. It
+    # is not a fit to the 57.6-minute longest run, which includes the
+    # queueing this bound does not govern. A case that hangs still
+    # costs under an hour rather than the six-hour default, and
+    # FR-046's summary warning fires before GitHub cancels anything.
+    timeout-minutes: 56
     steps:
       # The default ref on a pull_request run is the merge result,
       # which is the ref FR-022 gates: three of the four regressions
@@ -174,7 +180,7 @@ jobs:
           bash tests/run 2>&1 | tee "$log" || status=$?
           # FR-027: tests/ci extracts the block between the two
           # markers below and drives it over captured fixtures, so the
-          # block reads only $log, $GITHUB_SHA and
+          # block reads only $log, $GITHUB_SHA, $SECONDS (FR-046) and
           # $GITHUB_STEP_SUMMARY - never $status.
           # --- gate summary begin
           {
@@ -188,6 +194,23 @@ jobs:
             else
               bad=$(sed -n 's/^\(FAIL: .*\)$/\1/p' "$log" | tail -n 1)
               echo "- \`${bad:-FAIL: the gate printed no closing line}\`"
+            fi
+            # FR-046 (issue #403 requirement 3): this step's own wall
+            # clock, read where the capture ends. $SECONDS starts at 0
+            # for this step's shell, so it measures the gate and nothing
+            # that ran before it, and the line is written beside the one
+            # above in the same form. At or above 70% of the job's own
+            # timeout-minutes (FR-025) a ::warning:: goes out with it, so
+            # a run approaching its own cancellation is visible in the
+            # summary before GitHub ends it, not only afterwards.
+            elapsed=$SECONDS
+            limit_min=56
+            dur="duration: $(( elapsed / 60 ))m$(( elapsed % 60 ))s"
+            echo "- \`$dur\`"
+            if [ "$elapsed" -ge $(( limit_min * 60 * 7 / 10 )) ]; then
+              echo
+              echo "::warning::$dur is at or above 70% of the" \
+                   "timeout-minutes: $limit_min this job declares"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           # --- gate summary end
