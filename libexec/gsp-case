@@ -114,18 +114,6 @@ GATE_UNKNOWN = "unknown"
 # conclusion and its count ("FAILURE: 2") and nothing finer.
 GATE_REFUSING = ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED",
                  "STARTUP_FAILURE")
-# FR-034's legacy commit-status fold. A rollup entry carrying neither
-# `conclusion` nor `status` is one of GitHub's older commit statuses,
-# which reports a `state` instead. SUCCESS/ERROR/FAILURE are concluded,
-# so they fold into `conclusion`; PENDING and EXPECTED have not started,
-# so they fold into `status` as the same in-progress placeholder a
-# modern check uses - EXPECTED being GitHub's own not-yet-started legacy
-# state. After the fold `checks_of` sees a `conclusion`/`status` value
-# for every entry this fold can place, which is what leaves its
-# `unknown` key meaning "a shape this reduction cannot place" alone.
-GATE_LEGACY_CONCLUSION = {"SUCCESS": "SUCCESS", "ERROR": "FAILURE",
-                          "FAILURE": "FAILURE"}
-GATE_LEGACY_STATUS = {"PENDING": "QUEUED", "EXPECTED": "QUEUED"}
 # The wall clock on the module's one `gh` reader, unchanged from the
 # value FR-002's disposition read has always given itself.
 GH_TIMEOUT = 60
@@ -421,32 +409,6 @@ def _observe_module():
     return mod
 
 
-def fold_legacy(rollup: list) -> list:
-    """FR-034: give every legacy commit status a `conclusion`/`status`.
-
-    Runs BEFORE the reduction, so `checks_of` sees one field shape. The
-    entries it cannot place - neither `conclusion`, `status` nor a
-    `state` this fold knows - are left exactly as they came, which is
-    what makes `checks_of` count them `unknown` and the gate refuse.
-    """
-    out = []
-    for check in rollup:
-        if not isinstance(check, dict):
-            out.append(check)
-            continue
-        if check.get("conclusion") or check.get("status"):
-            out.append(check)
-            continue
-        state = str(check.get("state") or "").upper()
-        row = dict(check)
-        if state in GATE_LEGACY_CONCLUSION:
-            row["conclusion"] = GATE_LEGACY_CONCLUSION[state]
-        elif state in GATE_LEGACY_STATUS:
-            row["status"] = GATE_LEGACY_STATUS[state]
-        out.append(row)
-    return out
-
-
 def checks_gate(pr: int, head: str, repo: str) -> tuple[str, str]:
     """FR-034: may a clean READY be declared for `head`?
 
@@ -486,25 +448,26 @@ def checks_gate(pr: int, head: str, repo: str) -> tuple[str, str]:
     # sub-case alone and never standing in for a read that failed.
     if not isinstance(rollup, list) or not rollup:
         return (GATE_CLEAR, "")
-    folded = fold_legacy(rollup)
-    counts = obs.checks_of({"statusCheckRollup": folded})
+    # FR-034: the raw rollup in, the counts out - one unmodified call,
+    # restating no part of the reduction. The legacy commit-status fold
+    # is `checks_of`'s own, so `statusCheckRollup` has one reader.
+    counts = obs.checks_of(row)
     if not counts:
         return (GATE_CLEAR, "")
     by = counts.get("by_conclusion") or {}
     for word in GATE_REFUSING:
         if by.get(word):
             return (GATE_REFUSE, "%s: %d" % (word, by[word]))
-    # An `unknown` key is refuse, never pending: after the fold above it
-    # holds only an entry with neither `conclusion`, `status` nor a
-    # `state` - a shape this reduction cannot otherwise place.
+    # An `unknown` key is refuse, never pending: once `checks_of`'s own
+    # fold has run it holds only an entry with neither `conclusion`,
+    # `status` nor a `state` - a shape that reduction cannot place.
     if by.get(obs.UNKNOWN):
         return (GATE_REFUSE, "%s: %d" % (obs.UNKNOWN, by[obs.UNKNOWN]))
-    # No refusing key fired, so an entry still carrying no `conclusion`
-    # is an in-progress `status` (QUEUED, IN_PROGRESS, or a legacy
-    # PENDING/EXPECTED once folded above).
-    for check in folded:
-        if isinstance(check, dict) and not check.get("conclusion"):
-            return (GATE_PENDING, "")
+    # FR-034: no refusing key fired, so an entry the reducer counted
+    # under `pending` - no `conclusion` after its fold - is one still
+    # running, whatever in-progress word it carries.
+    if counts.get("pending"):
+        return (GATE_PENDING, "")
     return (GATE_CLEAR, "")
 
 
@@ -579,14 +542,16 @@ def ci_gate(pr: int, head: str, repo: str) -> tuple[str, str]:
     # `checks_gate` gives it.
     if not isinstance(rollup, list) or not rollup:
         return (CI_NONE, "the rollup for this head is empty")
-    folded = fold_legacy(rollup)
-    counts = obs.checks_of({"statusCheckRollup": folded})
+    # FR-034: the raw rollup in, the counts out - the same shared
+    # reducer `checks_gate` reuses, read here for a second, independent
+    # decision and restating no part of the reduction.
+    counts = obs.checks_of(row)
     if not counts:
         return (CI_UNKNOWN, "the rollup for this head reduced to nothing")
     by = counts.get("by_conclusion") or {}
-    # An entry the fold could not place is a shape this reduction cannot
-    # read: not a pass, not a fail, and never "still running" - it is
-    # FR-038's unparseable case and takes the local path.
+    # An entry the reducer's own fold could not place is a shape this
+    # read cannot interpret: not a pass, not a fail, and never "still
+    # running" - FR-038's unparseable case, which takes the local path.
     if by.get(obs.UNKNOWN):
         return (CI_UNKNOWN,
                 "%d rollup entr(ies) this read cannot place"
@@ -594,9 +559,8 @@ def ci_gate(pr: int, head: str, repo: str) -> tuple[str, str]:
     # FR-036 before FR-037: a round with anything still running has no
     # finished red run to confirm, so pending wins over a failing
     # conclusion sitting beside it.
-    for check in folded:
-        if isinstance(check, dict) and not check.get("conclusion"):
-            return (CI_PENDING, "")
+    if counts.get("pending"):
+        return (CI_PENDING, "")
     for word in GATE_REFUSING:
         if by.get(word):
             return (CI_FAIL, "%s: %d" % (word, by[word]))
