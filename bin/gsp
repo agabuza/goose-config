@@ -7730,7 +7730,7 @@ run_baseline() {
 # evidence about this PR. Resolving the list is free; RUNNING it is not,
 # and a review round still never runs the gates (§0.5 item 2).
 gates_block() {   # gates_block <pr> -> the `gates` parameter text
-  local pr=$1 glog sha res head_sha lbl
+  local pr=$1 glog sha res cires head_sha lbl
   # One `local` expands every word before it assigns any of them, so
   # $glog cannot be written in the same statement as $pr.
   lbl="review-pr$pr"
@@ -7752,6 +7752,20 @@ gates_block() {   # gates_block <pr> -> the `gates` parameter text
   [[ -n $res ]] || res=unknown
   printf 'commit: %s\n' "$sha"
   printf 'result: %s\n' "$res"
+  # FR-016 (v1.0.23, issue #403). CI's own conclusion, verbatim, when the
+  # log carries FR-037's line - beside `result:`, never in place of it.
+  # It is the one way this round, and through FR-039 the Skeptic, tells a
+  # run GitHub cancelled at its own `timeout-minutes` (CANCELLED) apart
+  # from one the suite failed on its merits (FAILURE); both reduce to the
+  # same failing conclusion in FR-034's count, and only this line says
+  # which. `result:` above is still the line the round relies on, and a
+  # log carrying no such line produces none here: the round is never told
+  # CI said something it did not.
+  cires=$(sed -n 's/^### ci_result: //p' "$glog" 2>/dev/null | head -1) \
+    || cires=""
+  if [[ -n $cires ]]; then
+    printf 'ci_result: %s\n' "$cires"
+  fi
   printf 'gates that failed:\n'
   { grep -o 'GATE FAILED: .*' "$glog" 2>/dev/null || true
     grep -o 'GATE TIMEOUT: .*' "$glog" 2>/dev/null || true; } \
@@ -7806,13 +7820,18 @@ gates_block() {   # gates_block <pr> -> the `gates` parameter text
 #     was red for a reason outside the code and a full local clone was right.
 
 # FR-036 / OD-GSP-GATES-001-007. How long a review round waits for a pending
-# CI answer before FR-038's local run. 1800 s (30 minutes) for every
-# repository FR-003's table governs: the gate job itself cannot run past
-# `timeout-minutes: 30` (FR-025), so 30 minutes already bounds the run phase
+# CI answer before FR-038's local run. 3360 s (56 minutes) for every
+# repository FR-003's table governs, revised in place from 1800 s by issue
+# #403: this default follows FR-025's own `timeout-minutes`, which
+# OD-GSP-GATES-001-008 moved from 30 to 56, rather than being a second
+# number of its own. The gate job itself cannot run past
+# `timeout-minutes: 56` (FR-025), so 56 minutes already bounds the run phase
 # of any answer once the job starts, and nothing this corpus has measured
-# says anything about this account's own queueing delay. GSP_CI_GATE_WAIT
-# wins over it, exactly as GSP_GATE_TIMEOUT wins over FR-009's table.
-CI_GATE_WAIT_DEFAULT=1800
+# separates this account's own queueing delay from that run phase - #403's
+# 57.6-minute longest run includes queueing but does not break it out - so
+# no margin is assumed for one. GSP_CI_GATE_WAIT wins over this default,
+# exactly as GSP_GATE_TIMEOUT wins over FR-009's table.
+CI_GATE_WAIT_DEFAULT=3360
 ci_gate_wait() {   # ci_gate_wait -> the budget in seconds
   local w=${GSP_CI_GATE_WAIT:-$CI_GATE_WAIT_DEFAULT}
   [[ $w =~ ^[0-9]+$ ]] \
@@ -14554,7 +14573,7 @@ Env: GSP_REPO GSP_MAIN GSP_REVIEWS GSP_CACHE GSP_BASELINE_REF GSP_FORCE
                            report alone never changes the exit status
      GSP_CI_GATE_WAIT=<s>  how long a REVIEW round waits for a pending CI
                            run for its own head before it falls back to the
-                           local gate (default 1800). A pending run is never
+                           local gate (default 3360). A pending run is never
                            read as a failure; an elapsed budget is "no CI
                            answer" and runs the local gate. A red CI run is
                            always confirmed by one local run before the round
