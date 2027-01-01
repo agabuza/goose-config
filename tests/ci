@@ -65,6 +65,11 @@ PACKAGES = ("python3-yaml",)
 ENTRIES = ("bash", "git", "python3", "yaml", "flock", "timeout",
            "mktemp", "stat", "date", "find", "xargs", "grep", "sed",
            "awk")
+# FR-025 (v1.0.23, issue #403, OD-GSP-GATES-001-008): the one job
+# whose budget is not the 30 minutes every other job in every file
+# keeps. Named once, because FR-046's 70% threshold is a percentage
+# of this same figure and the two must not drift apart.
+GATE_BUDGET_MIN = 56
 # FR-024's one named exception (OD-GSP-GATES-001-005): the two
 # generated files ENS-GSP-CORPUS-001 FR-007 names, and the only paths
 # the one writing job may stage. Spelled out here because the check is
@@ -482,6 +487,11 @@ def fr025():
             if isinstance(budget, bool) or not isinstance(budget, int):
                 die("%s job %s declares timeout-minutes %r"
                     % (base, jid, budget))
+            # FR-025 (v1.0.23): the `gate` job's own value is
+            # GATE_BUDGET_MIN, asserted exactly below; every OTHER job
+            # in every file keeps the 30 this requirement caps them at.
+            if jid == "gate":
+                continue
             if budget > 30:
                 die("%s job %s allows %d minutes" % (base, jid, budget))
         conc = doc.get("concurrency")
@@ -498,8 +508,10 @@ def fr025():
         if "pull_request" not in str(cancel):
             die("%s cancel-in-progress %r does not name pull_request"
                 % (base, cancel))
-    if jobs_of(load(GATE))["gate"].get("timeout-minutes") != 30:
-        die("the gate job's budget is not 30 minutes")
+    got = jobs_of(load(GATE))["gate"].get("timeout-minutes")
+    if got != GATE_BUDGET_MIN:
+        die("the gate job's budget is %r, not %d minutes"
+            % (got, GATE_BUDGET_MIN))
 
 
 def fr026():
@@ -556,6 +568,35 @@ def fr027():
     bounds(run)
 
 
+def fr046():
+    """The run's own duration in the summary, and the 70% warning.
+
+    FR-046 (v1.0.23, issue #403 requirement 3). The threshold is a
+    percentage of FR-025's own `timeout-minutes`, so the literal the
+    step computes it from is compared against the job's declared value:
+    a bound that moved without the warning moving with it is exactly
+    the rot FR-028 exists to catch.
+    """
+    _doc, job, step = gate_step()
+    run = step.get("run") or ""
+    lines, begin, end = bounds(run)
+    body = "\n".join(lines[begin + 1:end])
+    if not re.search(r"=\$SECONDS\b", body):
+        die("the summary block computes no elapsed value from $SECONDS")
+    if "duration: " not in body:
+        die("the summary block appends no duration: line")
+    if "::warning::" not in body:
+        die("the summary block carries no ::warning:: branch")
+    got = re.search(r"^\s*limit_min=(\d+)\s*$", body, re.M)
+    if not got:
+        die("the summary block names no limit_min for the threshold")
+    if int(got.group(1)) != job.get("timeout-minutes"):
+        die("the block's limit_min %s is not the job's timeout-minutes %r"
+            % (got.group(1), job.get("timeout-minutes")))
+    if str(GATE_BUDGET_MIN) not in body:
+        die("the warning names no limit for a reader to see")
+
+
 def bounds(run):
     lines = run.splitlines()
     begin = [i for i, l in enumerate(lines)
@@ -594,6 +635,7 @@ def parse():
 
 MODES = {"FR-022": fr022, "FR-023": fr023, "FR-024": fr024,
          "FR-025": fr025, "FR-026": fr026, "FR-027": fr027,
+         "FR-046": fr046,
          "parse": parse, "snippet": snippet, "baserefs": baserefs}
 if MODE not in MODES:
     die("is not a mode this checker knows")
@@ -898,10 +940,20 @@ cck FR-025 || fail "FR-025 $(cck FR-025)"; ok
 d=$(cifault fr025a -e '/^    timeout-minutes:/d')
 cck FR-025 "$d" >/dev/null 2>&1 \
   && fail "FR-025 accepts a job with no timeout-minutes"; ok
-# a budget above the half hour the gate is allowed
-d=$(cifault fr025b -e 's#^    timeout-minutes: 30$#    timeout-minutes: 360#')
+# a budget above the half hour every job other than `gate` is allowed
+# (v1.0.23: the fault lands on gate-result's own 5, because the gate
+# job's own 56 is no longer a value this cap governs)
+d=$(cifault fr025b -e 's#^    timeout-minutes: 5$#    timeout-minutes: 360#')
 cck FR-025 "$d" >/dev/null 2>&1 \
   && fail "FR-025 accepts a budget above 30 minutes"; ok
+# and the `gate` job's own value is exactly 56, not the 30 it carried
+# before OD-GSP-GATES-001-008 nor anything else (v1.0.23, issue #403)
+d=$(cifault fr025e -e 's#^    timeout-minutes: 56$#    timeout-minutes: 30#')
+cck FR-025 "$d" >/dev/null 2>&1 \
+  && fail "FR-025 accepts a gate job carrying the superseded 30"; ok
+d=$(cifault fr025f -e 's#^    timeout-minutes: 56$#    timeout-minutes: 55#')
+cck FR-025 "$d" >/dev/null 2>&1 \
+  && fail "FR-025 accepts a gate job carrying a value other than 56"; ok
 # a bare `true`, which would cancel a push run on main too
 d=$(cifault fr025c \
       -e 's#^  cancel-in-progress: .*$#  cancel-in-progress: true#')
@@ -977,12 +1029,70 @@ $(cat "$CI/red.md")"; ok
 grep -qE 'ok: [0-9]+ checks passed' "$CI/red.md" \
   && fail "FR-027 the red summary printed a count"; ok
 
+# --- FR-046: the run's own duration, and the 70% warning -----------
+cck FR-046 || fail "FR-046 $(cck FR-046)"; ok
+# the injected fault FR-028 names: the duration line dropped, which
+# leaves a run's own wall clock readable only off the Actions page
+d=$(cifault fr046a -e '/dur="duration: /d' -e '/echo "- \\`\$dur\\`"/d')
+cck FR-046 "$d" >/dev/null 2>&1 \
+  && fail "FR-046 accepts a summary that appends no duration"; ok
+# the warning dropped, so a run approaching cancellation says nothing
+d=$(cifault fr046b -e '/::warning::/d')
+cck FR-046 "$d" >/dev/null 2>&1 \
+  && fail "FR-046 accepts a gate step that warns at no threshold"; ok
+# a threshold computed from a limit the job does not declare: the rot
+# of a timeout-minutes that moved and a warning that did not
+d=$(cifault fr046c -e 's#^            limit_min=56$#            limit_min=30#')
+cck FR-046 "$d" >/dev/null 2>&1 \
+  && fail "FR-046 accepts a threshold naming a limit the job does not"; ok
+# the elapsed value taken from something other than this step's shell
+d=$(cifault fr046d -e 's#^            elapsed=\$SECONDS$#            elapsed=0#')
+cck FR-046 "$d" >/dev/null 2>&1 \
+  && fail "FR-046 accepts an elapsed value not read from \$SECONDS"; ok
+
+# FR-046: the same block FR-027 drives, over two elapsed values and
+# offline - the gate is not run here either. 70% of 56 minutes is
+# 2352 s, so 2340 carries no warning and 2352 carries exactly one.
+# $SECONDS is seeded from the environment by the shell the block runs
+# in, which is how the step's own wall clock is driven without waiting
+# for one. The block ticks by at most a second while it runs, which is
+# why neither fixture sits one second off the threshold.
+log="$CI/green.log" GITHUB_SHA=0ddba11 SECONDS=2340 \
+  GITHUB_STEP_SUMMARY="$CI/below.md" bash -eo pipefail "$CI/summary.sh" \
+  || fail "FR-046 the summary block failed below the threshold"
+grep -qE '`duration: 39m[0-9]+s`' "$CI/below.md" \
+  || fail "FR-046 the summary carries no duration: line:
+$(cat "$CI/below.md")"; ok
+grep -qF '::warning::' "$CI/below.md" \
+  && fail "FR-046 a run below 70% of the limit was warned about:
+$(cat "$CI/below.md")"; ok
+log="$CI/green.log" GITHUB_SHA=0ddba11 SECONDS=2352 \
+  GITHUB_STEP_SUMMARY="$CI/at.md" bash -eo pipefail "$CI/summary.sh" \
+  || fail "FR-046 the summary block failed at the threshold"
+grep -qE '`duration: 39m1[0-9]s`' "$CI/at.md" \
+  || fail "FR-046 the at-threshold summary carries no duration: line:
+$(cat "$CI/at.md")"; ok
+[[ $(grep -cF '::warning::' "$CI/at.md") -eq 1 ]] \
+  || fail "FR-046 a run at 70% of the limit carries no one warning:
+$(cat "$CI/at.md")"; ok
+grep -E '::warning::.*39m1[0-9]s' "$CI/at.md" >/dev/null \
+  || fail "FR-046 the warning does not name the measured duration:
+$(cat "$CI/at.md")"; ok
+grep -F '56' "$CI/at.md" >/dev/null \
+  || fail "FR-046 the warning does not name the limit it measured against:
+$(cat "$CI/at.md")"; ok
+# and the green line FR-027 asserts is still there beside it: FR-046
+# adds a line to that summary, it does not replace one
+grep -qF 'ok: 3 checks passed' "$CI/at.md" \
+  || fail "FR-046 the duration line displaced FR-027's own line:
+$(cat "$CI/at.md")"; ok
+
 # --- FR-028: this suite is sourced the way the others are ----------
 grep -q '^source "$here/ci"$' "$repo/tests/run" \
   || fail "FR-028 tests/run does not source tests/ci"; ok
 # the checker knows one mode per requirement in §4.9 and refuses any
 # other, so a requirement cannot quietly lose its case
-for f in FR-022 FR-023 FR-024 FR-025 FR-026 FR-027; do
+for f in FR-022 FR-023 FR-024 FR-025 FR-026 FR-027 FR-046; do
   cck "$f" >/dev/null || fail "FR-028 no case for $f"
 done; ok
 cck FR-030 >/dev/null 2>&1 \
