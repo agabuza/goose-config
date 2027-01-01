@@ -703,6 +703,34 @@ out=$(GSP_REPO=agabuza/goose-config GH_HEAD= blk "$c" 7)
 grep -q 'STALE:' <<<"$out" \
   || fail "FR-016 an unknown head did not read STALE:
 $out"; ok
+# (e) a log carrying FR-037's `### ci_result:` line: the block names it
+#     verbatim, beside `result:` (FR-016, v1.0.23, issue #403). That
+#     line is the one way a round tells a run GitHub cancelled at its
+#     own `timeout-minutes` apart from one the suite failed on its own
+#     merits - FR-034's count folds CANCELLED in with every other
+#     failing conclusion, and only this line says which it was.
+c="$G/c-fr016e"; mkdir -p "$c"
+{ echo "### gsp gates: review-pr7"
+  echo "### gates: bash tests/run"
+  echo "### repo: agabuza/goose-config"
+  echo "### commit: $SHA2"
+  echo "### ci_result: fail (CANCELLED: 1)"
+  echo "--- bash tests/run ---"
+  echo "GATE FAILED: bash tests/run"
+  echo "### result: fail"
+} > "$c/gates-review-pr7.log"
+out=$(GSP_REPO=agabuza/goose-config GH_HEAD=$SHA2 blk "$c" 7)
+grep -qxF 'ci_result: fail (CANCELLED: 1)' <<<"$out" \
+  || fail "FR-016e the block does not carry CI's own conclusion:
+$out"; ok
+grep -qx 'result: fail' <<<"$out" \
+  || fail "FR-016e result: is no longer the line the round reads:
+$out"; ok
+# ... and a log carrying no such line produces none: the round is never
+#     told CI said something it did not. (b)'s own fixture has one.
+grep -q 'ci_result:' \
+  <<<"$(GSP_REPO=agabuza/goose-config GH_HEAD=$SHA2 blk "$G/c-fr016b" 7)" \
+  && fail "FR-016e a log with no ci_result: line produced one"; ok
 # the round reads review-pr<pr> and no other label
 grep -q 'lbl="review-pr$pr"' "$repo/bin/gsp" \
   || fail "FR-016 the round's gate label is not review-pr<pr>"; ok
@@ -1385,18 +1413,20 @@ grep -q '^### ci_result: ' "$c/gates-review-pr9.log" \
   && fail "FR-036 an exhausted budget was recorded as a CI result:
 $(cat "$c/gates-review-pr9.log")"; ok
 unset _t0 _el
-# ... and the budget itself is OD-GSP-GATES-001-007's number, with
-#     GSP_CI_GATE_WAIT winning over it the way GSP_GATE_TIMEOUT wins
-#     over FR-009's table.
+# ... and the budget itself is OD-GSP-GATES-001-007's number - 3360 s
+#     from v1.0.23, revised in place from 1800 s because that record's
+#     own answer follows FR-025's `timeout-minutes`, which issue #403
+#     moved from 30 to 56 - with GSP_CI_GATE_WAIT winning over it the
+#     way GSP_GATE_TIMEOUT wins over FR-009's table.
 got=$(glib 'printf "%s" "$(ci_gate_wait)"')
-[[ $got == 1800 ]] \
-  || fail "FR-036 the default CI wait is '$got', not 1800"; ok
+[[ $got == 3360 ]] \
+  || fail "FR-036 the default CI wait is '$got', not 3360"; ok
 got=$(GSP_CI_GATE_WAIT=42 glib 'printf "%s" "$(ci_gate_wait)"')
 [[ $got == 42 ]] \
   || fail "FR-036 GSP_CI_GATE_WAIT lost to the default: '$got'"; ok
 got=$(GSP_REPO=agabuza/goose-config glib 'printf "%s" "$(ci_gate_wait)"')
-[[ $got == 1800 ]] \
-  || fail "FR-036 this repository's own CI wait is '$got', not 1800"; ok
+[[ $got == 3360 ]] \
+  || fail "FR-036 this repository's own CI wait is '$got', not 3360"; ok
 rc=0; out=$(GSP_CI_GATE_WAIT=30m glib 'ci_gate_wait' 2>&1) || rc=$?
 [[ $rc -ne 0 ]] || fail "FR-036 a non-integer CI wait was accepted"; ok
 grep -q 'GSP_CI_GATE_WAIT' <<<"$out" \
@@ -1445,6 +1475,18 @@ _L="$G/c-fr037-pass/gates-review-pr9.log"
 grep -q '^### ci_result: ' "$_L" && grep -q '^### result: ' "$_L" \
   || fail "FR-037 the log carries only one of the two lines:
 $(cat "$_L")"; ok
+# ... and FR-016's block assembly carries that line forward to the round
+#     itself (FR-016, v1.0.23): the log a real FR-037 round wrote, read
+#     back through gates_block, names CI's own conclusion beside the
+#     local result the round relied on. §4.12's FR-016 row in one line.
+_B=$(GH_HEAD=$G_HEAD blk "$G/c-fr037-pass" 9)
+grep -qxF 'ci_result: fail (FAILURE: 1)' <<<"$_B" \
+  || fail "FR-016 the round was not handed CI's own conclusion:
+$_B"; ok
+grep -qx 'result: baseline' <<<"$_B" \
+  || fail "FR-016 result: is no longer the local run's own:
+$_B"; ok
+unset _B
 
 # --- FR-038: every no-answer case runs the local gate, and none is a
 #     failure of the head -----------------------------------------------
