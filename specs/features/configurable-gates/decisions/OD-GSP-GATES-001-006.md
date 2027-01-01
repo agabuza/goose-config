@@ -30,7 +30,7 @@ raising every other repository's default alongside it was ungrounded.
 otherwise) and the meaning of `0` (no bound) are unchanged by this
 decision; it still wins over the table for any repository.
 
-**Reasons.** 2400 s gives the measured ~16-minute run roughly 23
+**Reasons.** 2400 s gives the measured 27.7-minute run roughly 12
 minutes of margin, which is the kind of headroom the 900 s figure was
 supposed to give a shorter suite and no longer does, for the one
 repository that measurement is about. `GSP_GATE_TIMEOUT` bounds one
@@ -38,10 +38,10 @@ gate subprocess and is counted against no model's wall clock
 (FR-030); it does not nest inside ENS-GSP-CALIB-001's `--max-turns`
 ceiling, which bounds model turn counts, not a gate subprocess's
 seconds, so raising this default has no effect on that ceiling's own
-headroom. §4.9's separate 30-minute `timeout-minutes` job budget
+headroom. §4.9's separate 56-minute `timeout-minutes` job budget
 (FR-025) governs a different process — the CI workflow that runs
 `bash tests/run` directly in Actions — and already has margin over the
-same ~16-minute figure; this decision does not touch it.
+27.7-minute figure §2 now measures; this decision does not touch it.
 
 **What this still needs.** `tests/gates`'s FR-009 case, asserting the
 resolved budget is 2400 under `GSP_REPO=agabuza/goose-config` and 900
