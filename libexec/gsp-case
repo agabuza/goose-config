@@ -41,7 +41,8 @@ Subcommands:
     build     rebuild the case file from the round files and `gh`
     show      print the case file (text, or --json verbatim)
     prior     FR-008's compact unsettled-items block for the reviewer
-    cap       FR-010/FR-030's cap comparison (exit 4 when either is spent)
+    cap       FR-010/FR-030's cap comparison (exit 4 when either is spent);
+              with `--ack`, FR-040's own `exempt=` answer on a second line
     capcheck  FR-015's reasoned-raise check (1 unreasoned, 2 at the stop)
     escalate  FR-011's local escalation summary
     refusals  FR-018's refused ids, split by whether they cite evidence
@@ -99,6 +100,27 @@ DEFERRED_REASON = "outside this fix's scope"
 # this from BLOCKER alone, so the text matches the hard rule its own
 # rationale cites: a BLOCKER or MAJOR is never overruled by an agent).
 NEVER_DEFERRED = ("BLOCKER", "MAJOR")
+# FR-042 (v1.0.36): the same pair, under the name that requirement reads
+# it by - "a severity this document already treats as never overruled
+# (FR-016, FR-027, FR-029)". One literal, two names, so the ledger's own
+# rule and FR-040's exemption can never name different severities.
+NEVER_OVERRULED = NEVER_DEFERRED
+
+# FR-040 (v1.0.36): `case_round_cap` writes
+# `$GSP_CACHE/pr<N>-round<R>.uncounted` at the moment it admits round
+# <R> as a merge-only round - the same per-round sidecar convention
+# FR-026's own `.scope` file already follows, written by bin/gsp and
+# read back here during the replay, so `uncounted_rounds` is reproduced
+# offline from files on disk and never inferred from anything a model
+# said (FR-002). `lines` is AMEND-001's own plan figure for that round
+# and `ack` the `ready_ack` head it was measured against, which is what
+# scopes FR-042's own end-of-exemption to one READY cycle.
+RE_UNCOUNTED_FIELD = re.compile(r"^(round|lines|ack)=(.*)$")
+# FR-040's four answers to "may a merge-only round be admitted now".
+EXEMPT_READY = "ready"        # nothing bars it; read AMEND-001's plan
+EXEMPT_PARKED = "parked"      # FR-011/FR-031's park fires first
+EXEMPT_BLOCKED = "blocked"    # FR-042: a BLOCKER/MAJOR ended the cycle
+EXEMPT_BOUND = "bound"        # FR-043: the consecutive bound is spent
 
 # FR-034's four outcomes. `clear` is the fall-through once refuse and
 # pending are both ruled out, and `unknown` is deliberately not
@@ -136,6 +158,10 @@ RE_FINDING = re.compile(
 RE_FIELD = re.compile(r"^[-*]\s*\*\*(Where|Rule|What)\s*:\*\*\s*(.*)$")
 RE_HEADING = re.compile(r"^#{2,3}\s")
 RE_ROUND_MARK = re.compile(r"<!--\s*gsp:reviewed round=(\d+) head=([0-9a-f]+)")
+# FR-041: the `## Verdict` heading a round file opens with, whose first
+# non-blank line is the verdict word itself - the same two-step read
+# bin/gsp's own `last_verdict` makes of the same file.
+RE_MD_VERDICT = re.compile(r"^#{2,3}\s*Verdict\b", re.I)
 # The fixer's round comment (recipes/pr-fix.yaml:159-169) and its heading.
 RE_DISPOSITION = re.compile(
     r"^\s*[-*]?\s*\*{0,2}`?F(\d+)`?\*{0,2}\s*[-–—]\s*"
@@ -327,6 +353,143 @@ def round_scope(cache: str, pr: int, rnd: int) -> set[str] | None:
             return {path_of(ln.strip()) for ln in fh if ln.strip()}
     except OSError:
         return None
+
+
+def uncounted_marks(cache: str, pr: int) -> list[dict]:
+    """FR-040: `{"round", "lines", "ack"}` per uncounted round, ascending.
+
+    A marker whose own round file is not on disk is ignored.
+    `case_round_cap` writes the marker at the moment it ADMITS the
+    round, which is before that round has run: one that never reached
+    VERDICT left no `.md` behind and has no place in an array of rounds
+    that did (FR-040's own "a round that DID reach VERDICT").
+    """
+    pat = re.compile(r"pr%d-round(\d+)\.uncounted$" % pr)
+    out: list[dict] = []
+    for f in glob.glob(os.path.join(cache, "pr%d-round*.uncounted" % pr)):
+        m = pat.search(f)
+        if not m:
+            continue
+        rnd = int(m.group(1))
+        if not os.path.isfile(
+                os.path.join(cache, "pr%d-round%d.md" % (pr, rnd))):
+            continue
+        fields: dict[str, str] = {}
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    fm = RE_UNCOUNTED_FIELD.match(line.strip())
+                    if fm:
+                        fields[fm.group(1)] = fm.group(2)
+        except OSError:
+            continue
+        lines = fields.get("lines", "0")
+        out.append({"round": rnd,
+                    "lines": int(lines) if lines.isdigit() else 0,
+                    "ack": fields.get("ack", "")})
+    out.sort(key=lambda x: x["round"])
+    return out
+
+
+def round_verdict(cache: str, pr: int, rnd: int) -> str:
+    """The verdict round `rnd` resolved to, upper-cased, or "".
+
+    The JSON sidecar first and the markdown second - the same order
+    `build()` already reads a round in (ENS-GSP-VERD-001 FR-017), and
+    the same pair of sources `last_verdict` reads in bin/gsp.
+    """
+    md = os.path.join(cache, "pr%d-round%d.md" % (pr, rnd))
+    try:
+        with open(md[:-3] + ".json", encoding="utf-8") as fh:
+            word = (json.load(fh).get("verdict") or "").strip()
+        if word:
+            return word.upper()
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        with open(md, encoding="utf-8", errors="replace") as fh:
+            seen = False
+            for line in fh:
+                if not seen:
+                    seen = bool(RE_MD_VERDICT.match(line.strip()))
+                    continue
+                word = line.strip().strip("`").strip()
+                if word:
+                    return word.upper()
+    except OSError:
+        pass
+    return ""
+
+
+def last_counted_round(cache: str, pr: int) -> int:
+    """FR-041: the newest round NOT recorded uncounted, or 0 for none."""
+    skip = {m["round"] for m in uncounted_marks(cache, pr)}
+    counted = [r for r, _p in round_files(cache, pr) if r not in skip]
+    return counted[-1] if counted else 0
+
+
+def last_counted_ready(cache: str, pr: int) -> bool:
+    """FR-041: did the PR's last COUNTED round resolve a plain READY?
+
+    The word must stand alone: FR-041 leaves "a PR whose last counted
+    round was anything else (`ISSUES`, `PARTIAL`, a DECIDE packet)"
+    parked exactly as FR-011/FR-031 already park it, so
+    `READY - DECIDE` is not this answer.
+    """
+    rnd = last_counted_round(cache, pr)
+    return bool(rnd) and round_verdict(cache, pr, rnd) == "READY"
+
+
+def uncounted_streak(cache: str, pr: int) -> int:
+    """FR-043: uncounted rounds in a row, with no counted one between.
+
+    Counted from the newest round downward; the first COUNTED round
+    ends the run. `round_files` lists only rounds that left a `.md`, so
+    a NOT_RUN round - never counted either (FR-020) - is stepped over
+    rather than taken for a counted round that resets the run.
+    """
+    marks = {m["round"] for m in uncounted_marks(cache, pr)}
+    n = 0
+    for rnd, _path in reversed(round_files(cache, pr)):
+        if rnd not in marks:
+            break
+        n += 1
+    return n
+
+
+def exempt_state(cache: str, pr: int, cap: int, ack: str,
+                 outstanding: bool) -> tuple[str, int]:
+    """FR-040: may a merge-only round be admitted now? `(state, streak)`.
+
+    Answered here, ahead of AMEND-001's own plan call, because every one
+    of the three bars below is readable from files already on disk and
+    the plan call is not - it needs a synced review clone. `parked`
+    first, so FR-040's admission (which only answers "is this round's
+    plan `lines=0`", never "is the PR parked") is never reached on a PR
+    FR-011/FR-031 is holding.
+    """
+    streak = uncounted_streak(cache, pr)
+    if outstanding:
+        return EXEMPT_PARKED, streak
+    # FR-042: a BLOCKER or MAJOR raised INSIDE an uncounted round ends
+    # the exemption for this READY cycle - the cycle being the rounds
+    # measured against the ack this call names, so the PR's next READY
+    # (a new ack, a new sha) starts a fresh one. The finding's status is
+    # deliberately not read: a merge that broke something is the PR's
+    # own work to finish whether or not the break is still open.
+    cycle = {m["round"] for m in uncounted_marks(cache, pr)
+             if m["ack"] == ack}
+    for f in (load(cache, pr) or {}).get("findings") or []:
+        if (f.get("severity") in NEVER_OVERRULED
+                and f.get("first_round") in cycle):
+            return EXEMPT_BLOCKED, streak
+    # FR-043: FR-010's own cap, already raised by FR-015 or FR-033
+    # wherever it was, is the bound on consecutive uncounted rounds too -
+    # one number, read from the same place, never a second of its own.
+    # `0` is unlimited on that cap and so is unlimited here as well.
+    if cap and streak >= cap:
+        return EXEMPT_BOUND, streak
+    return EXEMPT_READY, streak
 
 
 def gh_json(repo: str, pr: int, fields: str):
@@ -914,7 +1077,10 @@ def build(cache: str, pr: int, repo: str, sha: str) -> dict:
     prior_status = {f["id"]: f["status"] for f in prior_findings}
     prior_last_seen = {f["id"]: f["last_seen"] for f in prior_findings}
     state = {"pr": pr, "findings": {}, "decisions": {}, "deferred": {},
-             "churn": set(), "_reraised": set()}
+             "churn": set(), "_reraised": set(),
+             # FR-040: read off the markers bin/gsp left beside the
+             # round files, exactly as `round_scope` reads `.scope`.
+             "uncounted": uncounted_marks(cache, pr)}
     reopened: set[str] = set()
     for rnd, path in rounds:
         # ENS-GSP-VERD-001 FR-017: a sibling JSON file, when present,
@@ -1009,7 +1175,16 @@ def emit(state: dict, sha: str) -> dict:
             # FR-030: the rounds that contributed at least one churn
             # finding. A total of its own, counted independently of
             # FR-010's round total and typically reached sooner.
-            "churn_rounds": sorted(state["churn"])}
+            "churn_rounds": sorted(state["churn"]),
+            # FR-040: the rounds that DID reach VERDICT and were still
+            # not counted against FR-010's total - AMEND-001's own plan
+            # reported no delta of this PR's own since its last READY
+            # head, so the head moved only by merging the base. Recorded
+            # rather than counted, the non-counting convention FR-020
+            # already gives a NOT_RUN round. `ack` stays out of the
+            # published shape: FR-040 names `round` and `lines`.
+            "uncounted_rounds": [{"round": m["round"], "lines": m["lines"]}
+                                 for m in state.get("uncounted") or []]}
 
 
 # ------------------------------------------------------------------- i/o
@@ -1141,6 +1316,11 @@ def cmd_show(args) -> int:
     if data.get("churn_rounds"):
         print("  churn rounds: %s (FR-030)"
               % " ".join(str(n) for n in data["churn_rounds"]))
+    # FR-040: beside FR-030's own total, and read the same way - a round
+    # number this PR spent without it counting against FR-010's cap.
+    if data.get("uncounted_rounds"):
+        print("  uncounted rounds: %s (FR-040, merge-only)"
+              % " ".join(str(u["round"]) for u in data["uncounted_rounds"]))
     print("  rounds: first %s, last seen %s"
           % (min([i["first_round"] for i in (data.get("findings") or [])
                   + (data.get("decisions") or [])] or [0]),
@@ -1224,7 +1404,18 @@ def cap_state(cache: str, pr: int, rounds_done: int, cap_raw: str | None,
     churn = len(data.get("churn_rounds") or [])
     open_work = [f for f in data.get("findings") or []
                  if f.get("status") in ("open", "refused")]
-    outstanding = bool(open_work) or bool(data.get("deferred"))
+    deferred = bool(data.get("deferred"))
+    # FR-041 (v1.0.36), the one narrowing of "deferred work outstanding":
+    # a PR whose last COUNTED round resolved READY, with no `open` or
+    # `refused` finding of any severity on file, is not parked on its
+    # `deferred` entries alone - the READY-then-deferred-only case §2's
+    # own PR #388 and PR #379 observations describe. An `open` or
+    # `refused` finding parks it exactly as FR-011/FR-031 already state,
+    # with or without a deferred entry beside it, and a last counted
+    # round that was anything but READY is untouched.
+    if deferred and not open_work and last_counted_ready(cache, pr):
+        deferred = False
+    outstanding = bool(open_work) or deferred
     return (cap, ccap, churn, cap != 0 and rounds_done >= cap,
             ccap != 0 and churn >= ccap, outstanding)
 
@@ -1280,6 +1471,20 @@ def cmd_capcheck(args) -> int:
     return 0
 
 
+def print_exempt(args, cap: int, outstanding: bool) -> None:
+    """FR-040: the SECOND line `cap` prints, and only when `--ack` was
+    given - which is `case_round_cap` asking, on a spent cap, whether it
+    may go on to read AMEND-001's own plan for this round. Without the
+    flag nothing is printed, so every existing caller of `cap` reads
+    exactly the one line it always did.
+    """
+    ack = getattr(args, "ack", None)
+    if not ack:
+        return
+    state, streak = exempt_state(args.cache, args.pr, cap, ack, outstanding)
+    print("exempt=%s streak=%d bound=%d" % (state, streak, cap))
+
+
 def cmd_cap(args) -> int:
     """Exit 0 while another round is allowed, 4 once a cap is reached.
 
@@ -1288,7 +1493,7 @@ def cmd_cap(args) -> int:
     churn-round cap, which is typically reached sooner. The printed line
     names whichever one is spent, so FR-011's caller can say which.
     """
-    cap, ccap, churn, round_spent, churn_spent, _o = cap_state(
+    cap, ccap, churn, round_spent, churn_spent, outstanding = cap_state(
         args.cache, args.pr, args.rounds_done,
         args.cap if args.cap is not None
         else os.environ.get("GSP_CASE_ROUND_CAP"),
@@ -1297,9 +1502,11 @@ def cmd_cap(args) -> int:
     done = args.rounds_done
     if churn_spent:
         print("churn rounds %d of %d - churn cap reached" % (churn, ccap))
+        print_exempt(args, cap, outstanding)
         return 4
     if round_spent:
         print("rounds %d of %d - cap reached" % (done, cap))
+        print_exempt(args, cap, outstanding)
         return 4
     if cap == 0:
         print("rounds %d of unlimited (GSP_CASE_ROUND_CAP=0)" % done)
@@ -1564,6 +1771,10 @@ def main(argv: list[str]) -> int:
     c.add_argument("--rounds-done", required=True, type=int)
     c.add_argument("--cap", default=None)
     c.add_argument("--churn-cap", default=None)
+    # FR-040: the PR's `ready_ack` head. Given only by `case_round_cap`
+    # on a spent cap, and it is what asks for the `exempt=` line above.
+    c.add_argument("--ack", default=None,
+                   help="FR-040: the ready_ack head, for the exempt line")
     c.set_defaults(func=cmd_cap)
 
     k = sub.add_parser("capcheck", help="FR-015's reasoned-raise check")
