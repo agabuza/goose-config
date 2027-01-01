@@ -6299,9 +6299,12 @@ case_merge_only_admit() {   # case_merge_only_admit <pr> <done> <cap> <ccap>
   # plan call never made (FR-040's third acceptance).
   ack=$(ready_ack_sha "$pr")
   [[ -n $ack ]] || return 1
+  # Captured whole and split after: `cap` exits 4 on the very state this
+  # is asked about, and a pipe into `sed` would hand `set -o pipefail`
+  # that 4 and discard the answer with it.
   line=$(gsp_case "$pr" cap --rounds-done "$done_n" --cap "$cap" \
-           --churn-cap "$ccap" --ack "$ack" 2>/dev/null | sed -n '2p') \
-    || line=""
+           --churn-cap "$ccap" --ack "$ack" 2>/dev/null) || true
+  line=$(sed -n '2p' <<<"$line")
   [[ $line == exempt=* ]] || return 1
   state=${line#exempt=}; state=${state%% *}
   streak=${line#*streak=}; streak=${streak%% *}
