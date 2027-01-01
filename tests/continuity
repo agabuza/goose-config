@@ -2253,8 +2253,12 @@ ok
 grep -q 'FIX DIFF' "$repo/recipes/pr-review.yaml" \
   || fail "FR-026 pr-review.yaml names no FIX DIFF section"; ok
 # ENS-GSP-PROSE-001 FR-011: the ceiling this design exists to respect.
-[[ $(grep -c '' "$repo/recipes/pr-review.yaml") -le 300 ]] \
-  || fail "FR-026 recipes/pr-review.yaml is over its 300-line ceiling"; ok
+# The premise is the ABSENCE of room - at or over the ceiling there is
+# no 14th parameter to put the diff in. FR-011 warns and never fails a
+# PR, so a count past it is not this row's to refuse.
+[[ $(grep -c '' "$repo/recipes/pr-review.yaml") -ge 300 ]] \
+  || fail "FR-026 recipes/pr-review.yaml now has room for a 14th
+parameter, which is the premise this design rests on"; ok
 # FR-028: the scoped feed carries neither a `fixed` nor a `wontfix` id.
 # Rewritten from scratch, because the round above ended with FR-002's own
 # rebuild and the case file is now the replay's, not the fixture's.

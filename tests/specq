@@ -403,7 +403,7 @@ grep -qE 'spec-(draft|write)\.yaml' "$Q/lint.out" \
 python3 - "$repo/recipes/spec-research.yaml" <<'PY' || fail "FR-010"
 import sys, yaml
 doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
-assert str(doc["version"]) == "1.0.2", doc["version"]
+assert str(doc["version"]) == "1.0.3", doc["version"]
 head = "## Simpler alternatives and reuse"
 assert head in doc["prompt"], "the heading is not in prompt:"
 assert head not in doc["instructions"], "the heading is in instructions:"

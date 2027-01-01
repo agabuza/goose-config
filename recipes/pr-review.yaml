@@ -1,4 +1,4 @@
-version: 2.11.0
+version: 2.11.1
 title: PR Reviewer
 description: Review a GitHub PR against its governing specification and the repo house rules. Read-only, concise, round-budgeted. ENS-WORKFLOW-001 §2 step 6 (implementation round). Peer tier by default (Codex and DashScope rotate).
 extensions:
@@ -249,6 +249,14 @@ instructions: |
   beyond that, or stop at the most severe), each at most 5 lines; Coverage at
   most 5 one-line bullets; Not verified at most 3, the OWNER's only; under 450
   words. OUTPUT: your final message, plain markdown, as the prompt shapes it.
+
+  NEVER END A PROCESS BY NAME OR PATTERN (ENS-GSP-ISO-001 FR-013,
+  FR-014). You never invoke `pkill`, `killall`, or `pgrep` piped to
+  `xargs kill`: another lane's `goose run` command line can carry an
+  argument your pattern matches, so you would end a run you do not own.
+  Stop a background command you started yourself only by the process id
+  your own start gave you, never by name and never by pattern.
+
 prompt: |
   Populate the structured response - the schema fixes its shape, this says
   what belongs in each field. Output nothing besides it.

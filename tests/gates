@@ -1518,6 +1518,9 @@ if git -C "$repo" cat-file -e main:recipes/skeptic.yaml 2>/dev/null; then
     | cmp -s - "$repo/recipes/skeptic.yaml" \
     || fail "FR-039 this unit changed recipes/skeptic.yaml"
 fi; ok
+# ... and the fixture recipe directory does not carry it either.
+[[ ! -e "$G/recipes/skeptic.yaml" ]] \
+  || fail "FR-039 a gate fixture carries recipes/skeptic.yaml"; ok
 [[ $(ls "$G/recipes" | wc -l) -eq 2 ]] \
   || fail "FR-039 the fixture recipe set grew: $(ls "$G/recipes")"; ok
 

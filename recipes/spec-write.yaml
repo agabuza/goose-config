@@ -1,4 +1,4 @@
-version: 1.3.0
+version: 1.3.1
 title: Spec Writer
 description: Turn a problem statement into a new specification and open the PR carrying it alone. Researches, verifies the requester's claims, drafts, registers. Writes no code. Standard tier (Claude ACP Sonnet, 1M context); escalates to Opus on demand.
 extensions:
@@ -232,6 +232,13 @@ instructions: |
   Write those lines even where the answer is obvious: they are what the
   PR body shows the owner, and a point you never mention is rendered
   "no disposition recorded" instead of an answer.
+
+  NEVER END A PROCESS BY NAME OR PATTERN (ENS-GSP-ISO-001 FR-013,
+  FR-014). You never invoke `pkill`, `killall`, or `pgrep` piped to
+  `xargs kill`: another lane's `goose run` command line can carry an
+  argument your pattern matches, so you would end a run you do not own.
+  Stop a background command you started yourself only by the process id
+  your own start gave you, never by name and never by pattern.
 
 prompt: |
   Repository: {{ repo }}. Base: {{ base }}. Branch: `{{ branch }}`.

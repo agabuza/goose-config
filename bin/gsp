@@ -2903,12 +2903,18 @@ lane_config_dir() {   # lane_config_dir -> the path, created and filled
   # ENS-GSP-ISO-001 FR-003: json.dump, not a printf ladder, so an
   # unescaped quote or backslash in a future path cannot reach
   # settings.json unparsed. Same convention as verdict_force_not_ready().
+  #
+  # FR-013: three Bash denials beside those file-tool rows, binding the
+  # no-kill-by-name instruction to a refusal here. A rule matches a
+  # command prefix and has no pipe predicate, so `pgrep | xargs kill`
+  # is refused at its first word.
   python3 -c '
 import json, sys
 paths = [".git/hooks/**", ".git/config", ".claude/**",
          ".goose/**", ".codex/**", ".mcp.json"]
 deny = ["%s(%s)" % (t, p) for p in paths
         for t in ("Write", "Edit", "NotebookEdit")]
+deny += ["Bash(%s:*)" % c for c in ("pkill", "killall", "pgrep")]
 json.dump({"permissions": {"deny": deny}, "disableAllHooks": True},
           open(sys.argv[1], "w", encoding="utf-8"), indent=2)
 ' "$dir/settings.json" || {
