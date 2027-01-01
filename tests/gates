@@ -1509,13 +1509,16 @@ for _c in "$G/c-fr034" "$G/c-fr035" "$G/c-fr037-fail" "$G/c-fr038-empty"; do
   [[ -n $_r ]] || fail "FR-039 $_c's log carries no readable result line:
 $(cat "$_L")"
 done; unset _c _r; ok
-# ... and no case here reaches that lane: the fixture recipe directory
-#     holds only the two recipes a gate run itself reaches, and
-#     `skeptic.yaml` is not one of them. The recipe's own text is
-#     ENS-GSP-SKEPTIC-001's and another unit may amend it -
-#     ENS-GSP-ISO-001 FR-013 put its no-kill-by-name sentence in every
-#     `developer` recipe, this one included - so byte-identity with
-#     main is not an invariant of this suite; the absence below is.
+# ... and this document changes neither recipes/skeptic.yaml nor the
+#     dispatch arm that reads it, so no case here reaches that lane:
+#     the recipe is byte-identical to main's, and the fixture recipe
+#     directory holds only the two recipes a gate run itself reaches.
+if git -C "$repo" cat-file -e main:recipes/skeptic.yaml 2>/dev/null; then
+  git -C "$repo" show main:recipes/skeptic.yaml 2>/dev/null \
+    | cmp -s - "$repo/recipes/skeptic.yaml" \
+    || fail "FR-039 this unit changed recipes/skeptic.yaml"
+fi; ok
+# ... and the fixture recipe directory does not carry it either.
 [[ ! -e "$G/recipes/skeptic.yaml" ]] \
   || fail "FR-039 a gate fixture carries recipes/skeptic.yaml"; ok
 [[ $(ls "$G/recipes" | wc -l) -eq 2 ]] \
