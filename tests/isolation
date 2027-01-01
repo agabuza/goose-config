@@ -356,6 +356,23 @@ assert set(s['permissions']) == {'deny'}, sorted(s['permissions'])
 PY
 ok
 
+# --- FR-013: three Bash denials BESIDE those eighteen rows ------------
+# The instruction every `developer` recipe now carries is bound to a
+# tool-level refusal on this one provider path, and on no other (§7,
+# risk 7). Read from the same generated file, so the two sets are
+# proved to coexist rather than to have replaced one another.
+python3 - "$d/settings.json" <<'PY' || fail "FR-013: settings.json"
+import json, sys
+deny = json.load(open(sys.argv[1], encoding='utf-8'))['permissions']['deny']
+for c in ('pkill', 'killall', 'pgrep'):
+    rule = 'Bash(%s:*)' % c
+    assert rule in deny, 'missing deny rule %s' % rule
+# Beside, never instead of: FR-003's eighteen file-tool rows stand.
+assert len([r for r in deny if r.startswith('Bash(')]) == 3, deny
+assert len(deny) == 21, deny
+PY
+ok
+
 # FR-002: `gsp clean` sweeps it. Bare, with no review clone to find, so
 # no `gh` call is reachable from this case.
 #
@@ -376,3 +393,163 @@ env -i HOME="$ISO/home" PATH="/usr/bin:/bin" GSP_NO_DRIFT_CHECK=1 \
   && fail "FR-002: gsp clean left $c/lane-config behind"; ok
 [[ -L $stray || -e $stray ]] \
   && fail "FR-002: gsp clean left the temporary name $stray behind"; ok
+
+# =====================================================================
+# FR-013 / FR-014: the sentence every `developer`-extension recipe's
+# instructions carry, and the one file that deliberately did not move.
+# ---------------------------------------------------------------------
+# The recipe set is DERIVED from each file's own `extensions:` block
+# rather than listed here: a recipe that takes the shell tomorrow must
+# carry the sentence without this case being edited to notice.
+# Matching is whitespace-normalised, because where a block scalar wraps
+# the sentence is the implementer's and not the requirement's.
+python3 - "$repo/recipes" <<'PY' || fail "FR-013/FR-014: recipe sentence"
+import os, re, sys
+
+import yaml
+
+# FR-013's three commands and its reason; FR-014's own-pid-only stop.
+WANT = (
+    "never invoke `pkill`, `killall`, or `pgrep` piped to `xargs kill`",
+    "another lane's `goose run` command line can carry an argument your"
+    " pattern matches",
+    "only by the process id your own start gave you",
+    "never by name and never by pattern",
+)
+root = sys.argv[1]
+seen = []
+for name in sorted(os.listdir(root)):
+    if not name.endswith(".yaml"):
+        continue
+    doc = yaml.safe_load(open(os.path.join(root, name), encoding="utf-8"))
+    exts = doc.get("extensions") or []
+    if "developer" not in [e.get("name") for e in exts
+                           if isinstance(e, dict)]:
+        continue
+    seen.append(name)
+    flat = re.sub(r"\s+", " ", doc.get("instructions") or "")
+    for want in WANT:
+        assert want in flat, "%s: instructions lack %r" % (name, want)
+# A derived set that came out empty would pass every assertion above.
+assert len(seen) >= 16, seen
+PY
+ok
+
+# FR-013: and `permission.yaml` did NOT move. That is what leaves the
+# other three provider paths relying on the instruction alone - its
+# `never_allow` denies a whole tool by name, and denying `shell` there
+# would take `bash tests/run`, `pnpm` and `git push` with it.
+python3 - "$repo/permission.yaml" <<'PY' || fail "FR-013: permission.yaml"
+import sys
+
+import yaml
+
+doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
+assert doc["smart_approve"]["never_allow"] == [], doc
+PY
+ok
+# Byte-identical to main's copy, where this checkout has that ref.
+if git -C "$repo" cat-file -e main:permission.yaml 2>/dev/null; then
+  git -C "$repo" show main:permission.yaml \
+    | cmp -s - "$repo/permission.yaml" \
+    || fail "FR-013: permission.yaml differs from main - the other three
+       provider paths are instruction-only, never tool-enforced"
+  ok
+else
+  echo "skip: no main ref - permission.yaml unchanged-check not run" >&2
+fi
+
+# =====================================================================
+# FR-015: an early 124 or 137 is a kill from outside, not this rung's
+# own timeout.
+# ---------------------------------------------------------------------
+# The comparison is the libexec helper's, never classify_out's bash
+# (H-02), so it is called here directly: three integers in, one word
+# out, no provider, no recipe and no bin/gsp invocation at all.
+KC="$repo/libexec/gsp-kill-class"
+[[ -r $KC ]] || fail "FR-015: libexec/gsp-kill-class is missing"; ok
+kcls() { python3 "$KC" "$@"; }
+# More than 5s under budget is `killed`; at or inside that margin the
+# answer stays `timeout`, because a kill arriving there cannot be told
+# from the budget expiring. 595 of 600 is the boundary itself.
+for _s in 124 137; do
+  [[ $(kcls "$_s" 1 600) == killed ]] \
+    || fail "FR-015: $_s 1s into a 600s budget is not killed"
+  [[ $(kcls "$_s" 594 600) == killed ]] \
+    || fail "FR-015: $_s 6s under a 600s budget is not killed"
+  [[ $(kcls "$_s" 595 600) == timeout ]] \
+    || fail "FR-015: $_s exactly 5s under a 600s budget is not timeout"
+  [[ $(kcls "$_s" 600 600) == timeout ]] \
+    || fail "FR-015: $_s at its own budget is not timeout"
+  # The budget the caller does not know: the word both arms read before
+  # this helper existed, never a kill claimed on no evidence.
+  [[ $(kcls "$_s" 1 '') == timeout ]] \
+    || fail "FR-015: $_s with no budget is not timeout"
+  [[ $(kcls "$_s" '' 600) == timeout ]] \
+    || fail "FR-015: $_s with no elapsed figure is not timeout"
+done; unset _s; ok
+# A status neither arm owns is a bug in the caller's case arm, and is
+# worth a non-zero exit rather than a word.
+if kcls 0 1 600 >/dev/null 2>&1; then
+  fail "FR-015: exit status 0 must not be classified"
+fi; ok
+
+# The same question over a real process: a stub ended from OUTSIDE well
+# inside a long budget. The stub writes down its own pid and this case
+# stops it by that pid alone - FR-014 binds the suite exactly as it
+# binds a lane.
+KS="$ISO/killed"; mkdir -p "$KS"
+cat > "$KS/goose" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$$" > "${KS_PID:?}"
+exec sleep 120
+EOF
+chmod 755 "$KS/goose"
+# kswait <pidfile>: the stub is up and has written its pid down.
+kswait() {
+  local i
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+    [[ -s $1 ]] && return 0
+    sleep 0.2
+  done
+  return 1
+}
+# kskill <pidfile> child|timer -> "<exit-status> <elapsed-seconds>"
+#   child  an outside SIGKILL to the stub itself, which is what a
+#          `pkill -f` that matched another lane, a bare `kill -9` and
+#          the OOM killer all leave behind: `timeout` exits 137.
+#   timer  an outside SIGALRM to `timeout` itself, which IS the signal
+#          its own clock raises, so it cannot tell the two apart and
+#          exits 124.
+# Measured in a subshell whose stderr is dropped: bash announces an
+# asynchronous job killed by a signal on the gate's own log, and that
+# line names the kernel's word for the case rather than the case.
+kskill() {
+  ( set +e
+    local t0 p st
+    : > "$1"
+    t0=$(date +%s)
+    KS_PID="$1" timeout --kill-after=30s 600 "$KS/goose" & p=$!
+    kswait "$1" || { printf 'nostart 0\n'; exit 0; }
+    case $2 in
+      child) kill -KILL "$(cat "$1")" ;;
+      timer) kill -ALRM "$p" ;;
+    esac
+    st=0; wait "$p" || st=$?
+    printf '%s %s\n' "$st" "$(( $(date +%s) - t0 ))"
+  ) 2>/dev/null
+}
+read -r _st _el < <(kskill "$KS/pid.137" child)
+[[ $_st == 137 ]] \
+  || fail "FR-015: an outside SIGKILL left exit $_st, not 137"; ok
+(( _el < 30 )) || fail "FR-015: the 137 stub ran $_el s, not a few"; ok
+[[ $(kcls "$_st" "$_el" 600) == killed ]] \
+  || fail "FR-015: $_st after ${_el}s of a 600s budget is not killed"; ok
+read -r _st _el < <(kskill "$KS/pid.124" timer)
+[[ $_st == 124 ]] \
+  || fail "FR-015: an outside SIGALRM left exit $_st, not 124"; ok
+(( _el < 30 )) || fail "FR-015: the 124 stub ran $_el s, not a few"; ok
+[[ $(kcls "$_st" "$_el" 600) == killed ]] \
+  || fail "FR-015: $_st after ${_el}s of a 600s budget is not killed"; ok
+unset _st _el
+unset -f kcls kswait kskill

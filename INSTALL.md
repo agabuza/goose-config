@@ -38,6 +38,7 @@ install -Dm755 libexec/gsp-decide ~/.local/libexec/gsp-decide
 install -Dm755 libexec/gsp-doctor ~/.local/libexec/gsp-doctor
 install -Dm755 libexec/gsp-drift ~/.local/libexec/gsp-drift
 install -Dm755 libexec/gsp-freeze ~/.local/libexec/gsp-freeze
+install -Dm755 libexec/gsp-kill-class ~/.local/libexec/gsp-kill-class
 install -Dm755 libexec/gsp-metrics ~/.local/libexec/gsp-metrics
 install -Dm755 libexec/gsp-models ~/.local/libexec/gsp-models
 install -Dm755 libexec/gsp-observe ~/.local/libexec/gsp-observe

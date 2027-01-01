@@ -23,6 +23,7 @@ libexec/gsp-decide
 libexec/gsp-doctor
 libexec/gsp-drift
 libexec/gsp-freeze
+libexec/gsp-kill-class
 libexec/gsp-metrics
 libexec/gsp-models
 libexec/gsp-observe

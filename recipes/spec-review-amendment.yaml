@@ -1,4 +1,4 @@
-version: 1.2.0
+version: 1.2.1
 title: Specification Reviewer (amendment)
 description: >-
   Light post-READY round for a spec-only PR whose last acknowledged head
@@ -168,6 +168,14 @@ instructions: |
   is no decision for the owner to take (§2.3).
 
   OUTPUT: final message, plain markdown, exactly the prompt's shape.
+
+  NEVER END A PROCESS BY NAME OR PATTERN (ENS-GSP-ISO-001 FR-013,
+  FR-014). You never invoke `pkill`, `killall`, or `pgrep` piped to
+  `xargs kill`: another lane's `goose run` command line can carry an
+  argument your pattern matches, so you would end a run you do not own.
+  Stop a background command you started yourself only by the process id
+  your own start gave you, never by name and never by pattern.
+
 prompt: |
   Amendment round for the SPEC-ONLY PR #{{ pr }} in {{ repo }}. Round
   {{ round }}. This PR already reached READY once; review ONLY the delta

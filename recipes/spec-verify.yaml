@@ -1,4 +1,4 @@
-version: 1.1.0
+version: 1.1.1
 title: Spec As-Built Cross-Check
 description: Verify factual claims against the repository claim by claim. Read-only. Standard tier (Codex Terra), with mechanical comparison prepared locally where possible.
 extensions:
@@ -212,6 +212,14 @@ instructions: |
   - Send gate output to a file and read only its failure lines.
 
   Be terse. Evidence, not narrative.
+
+  NEVER END A PROCESS BY NAME OR PATTERN (ENS-GSP-ISO-001 FR-013,
+  FR-014). You never invoke `pkill`, `killall`, or `pgrep` piped to
+  `xargs kill`: another lane's `goose run` command line can carry an
+  argument your pattern matches, so you would end a run you do not own.
+  Stop a background command you started yourself only by the process id
+  your own start gave you, never by name and never by pattern.
+
 prompt: |
   Cross-check `{{ spec }}` against the repository.
   Sections carrying the claims: {{ sections }}

@@ -403,7 +403,12 @@ grep -qE 'spec-(draft|write)\.yaml' "$Q/lint.out" \
 python3 - "$repo/recipes/spec-research.yaml" <<'PY' || fail "FR-010"
 import sys, yaml
 doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
-assert str(doc["version"]) == "1.0.2", doc["version"]
+# A FLOOR, for the reason the FR-005/FR-006 row above states and
+# REVIEW_VERSION repeats: ENS-GSP-ISO-001 FR-013 has since amended this
+# recipe and H-03 made it bump. What this case is about is the brief's
+# own prose, never the number.
+assert tuple(int(x) for x in str(doc["version"]).split(".")) \
+    >= (1, 0, 2), doc["version"]
 head = "## Simpler alternatives and reuse"
 assert head in doc["prompt"], "the heading is not in prompt:"
 assert head not in doc["instructions"], "the heading is in instructions:"

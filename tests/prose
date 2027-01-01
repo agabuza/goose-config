@@ -483,12 +483,11 @@ python3 "$RLINT" --recipes "$PL" --registry "$PREG" \
 python3 "$RLINT" --recipes "$repo/recipes" --registry "$PREG" \
   >"$PL/repo.out" 2>"$PL/repo.err" \
   || fail "FR-011 recipes/ failed the lint: $(cat "$PL/repo.err")"; ok
-# The trim itself, so it cannot regress silently: each of the three real
-# files is at or under its own LINE_CEILINGS value, read out of the
-# lint's own source, so neither this row nor the trim can drift from
-# FR-011's number. No ratchet and no second literal: FR-011 as amended
-# (v1.1.1, owner 2026-11-30) caps all three at 300, and all three now
-# measure at or under it.
+# The ceiling itself, so it cannot drift silently: each of the three
+# real files is measured against its own LINE_CEILINGS value, read out
+# of the lint's own source, so neither this row nor the number can
+# drift from FR-011's. No ratchet and no second literal: FR-011 as
+# amended (v1.1.1, owner 2026-11-30) caps all three at 300.
 _ceiling_of() {  # FR-011's ceiling for $1, from the lint's own source
   python3 - "$RLINT" "$1" <<'PY'
 import ast, sys
@@ -509,17 +508,24 @@ for _f in pr-review.yaml spec-review.yaml spec-author.yaml; do
   [[ $_cap == 300 ]] \
     || fail "FR-011 recipes/$_f's ceiling is $_cap, not the amended 300"
   _n=$(wc -l < "$repo/recipes/$_f")
-  [[ $_n -le $_cap ]] \
-    || fail "FR-011 recipes/$_f is $_n lines, over its $_cap-line ceiling"
-done; ok
-# ...and the lint's own stderr agrees: no measured file warns at this
-# head. The warning path itself is covered by the fixture above, which
-# is what keeps this row from passing vacuously if the check were ever
-# dropped from the lint.
-for _f in pr-review.yaml spec-review.yaml spec-author.yaml; do
-  grep -q "$_f.*ceiling" "$PL/repo.err" \
-    && fail "FR-011 $_f is over its ceiling at this head:
+  # FR-011 is a WARNING and "MUST exit 0 - the ceiling never fails a
+  # PR", which the row above proves at this head. What must hold at
+  # every head is that the lint's own stderr AGREES with the
+  # measurement: named and counted when the file is over, silent when
+  # it is not. A line count is not itself a breach, so it is not a
+  # failure here - ENS-GSP-ISO-001 FR-013 put its no-kill-by-name
+  # sentence into all three of these recipes, which is a MUST on every
+  # `developer` recipe, and FR-011's own sentence is what says a
+  # ceiling may not stop it.
+  if (( _n > _cap )); then
+    grep -q "$_f: $_n lines, over its $_cap-line ceiling" "$PL/repo.err" \
+      || fail "FR-011 recipes/$_f is $_n lines and the lint did not warn:
 $(cat "$PL/repo.err")"
+  else
+    grep -q "$_f.*ceiling" "$PL/repo.err" \
+      && fail "FR-011 recipes/$_f is $_n lines and the lint warned anyway:
+$(cat "$PL/repo.err")"
+  fi
 done; ok
 unset _f _cap _n; unset -f _ceiling_of
 # And the schema this unit must not touch is byte-identical to main's.

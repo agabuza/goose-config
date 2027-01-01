@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Did a 124 or a 137 come from outside the lane? (ENS-GSP-ISO-001 FR-015.)
+
+    gsp-kill-class <exit-status> <elapsed-seconds> <budget-seconds>
+
+prints `killed` or `timeout` on stdout and exits 0.
+
+`timeout --kill-after=30s <budget> goose run ...` ends an attempt two
+ways and `classify_out` reads one of them on each of its 124 and 137
+arms: 124 is `timeout`'s own SIGTERM and 137 its SIGKILL. Neither
+signal is sent before that budget expires - so an attempt that ended
+with seconds still on its clock was ended by something else. 124 is
+also what `timeout` exits with when something outside sends IT SIGALRM,
+and 137 is equally a bare `kill -9`, a `pkill -f` whose pattern matched
+another lane's recipe parameters, or the OOM killer (§7, risk 7). The
+word for that is `killed`: reading it as `timeout` claims a wall clock
+that never ran out, and the victim's own incident row then says the
+rung hung for the whole budget when it did not.
+
+`killed` is this helper's answer and nothing more. What a caller does
+with it - ENS-GSP-HARD-001 FR-006's return value, FR-029's circuit
+exclusions - is that document's, and FR-015 names the wiring as a
+hand-off rather than making it here (§0.3).
+
+"With seconds still on its clock" is MORE THAN 5s of budget left,
+which is the slack the 137 arm already used: it covers `timeout`'s own
+SIGTERM-then-SIGKILL gap and the one second the caller's elapsed figure
+and the run ledger can disagree by. At or inside that margin the
+answer stays `timeout`, because a kill that arrives there is
+indistinguishable from the budget expiring.
+
+Three integers wide, and here rather than in `classify_out`'s bash
+because that is where FR-015 puts it (the constitution's H-02). Given
+anything but two non-negative integers - an empty elapsed figure or an
+empty budget, which is how a caller says it does not know - the answer
+is `timeout`, the word both arms read before this helper existed.
+"""
+from __future__ import annotations
+
+import sys
+
+# FR-015: the same 5s the 137 arm already measured against.
+SLACK_SECONDS = 5
+# The two statuses `timeout` leaves behind, and the only two this
+# helper answers for. A caller asking about any other status has a bug
+# in its case arm, which is worth a non-zero exit rather than a word.
+KILL_STATUSES = (124, 137)
+
+
+def seconds(text: str) -> int | None:
+    """A non-negative whole number of seconds, or None.
+
+    `^[0-9]+$` and not `int()`: `classify_out` rejects a negative and a
+    float on both arms today, and a caller handing this helper one is
+    no more informative than a caller handing it nothing.
+    """
+    return int(text) if text.isdigit() else None
+
+
+def kill_class(elapsed: str, budget: str) -> str:
+    """`killed` when more than SLACK_SECONDS of budget was left."""
+    e, b = seconds(elapsed), seconds(budget)
+    if e is None or b is None:
+        return "timeout"
+    return "killed" if b > e + SLACK_SECONDS else "timeout"
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 3:
+        sys.stderr.write(
+            "usage: gsp-kill-class <exit-status> <elapsed-seconds>"
+            " <budget-seconds>\n")
+        return 2
+    status, elapsed, budget = argv
+    if seconds(status) not in KILL_STATUSES:
+        sys.stderr.write(
+            "gsp-kill-class: exit status %r is neither 124 nor 137"
+            " (ENS-GSP-ISO-001 FR-015)\n" % status)
+        return 2
+    print(kill_class(elapsed, budget))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
