@@ -4391,6 +4391,17 @@ EX=$(kc "$c43" 94 cap --rounds-done 5 --cap 5 --churn-cap 2 \
        | wc -l) -eq 1 ]] \
   || fail "FR-040 \`cap\` grew a second line for every caller"; ok
 
+# FR-040: one ack reading per round. The streak and the bound are graded
+# against `CAP_ACK`, and `review)` measures the plan and records the
+# exemption against that same value, never a second reading of its own.
+awk '/^case_merge_only_pending\(\) \{/,/^\}/' "$repo/bin/gsp" \
+  | grep -q '^  CAP_ACK=\$ack$' \
+  || fail "FR-040 the admitted round carries no ack"; ok
+_mo_rd='amend_ack_sha=\${CAP_ACK:-\$(ready_ack_sha "\$pr")}'
+[[ $(grep -c "$_mo_rd" "$repo/bin/gsp") -eq 1 ]] \
+  || fail "FR-040 review) does not read the graded ack"; ok
+unset _mo_rd
+
 # §7 item 33, second half, part one: a cap FR-015 raised to 5 is the
 # bound too - the same fixture state that is refused at the default 3 is
 # admitted at 5, with no second number anywhere.
