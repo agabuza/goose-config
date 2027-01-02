@@ -5057,6 +5057,35 @@ if [[ -z $AMEND_LIB ]]; then
     if [[ -r $_k ]]; then AMEND_LIB=$_k; break; fi
   done
 fi
+# ENS-GSP-AMEND-001 FR-004's own plan, in one place. `review)`'s recipe
+# selection asks it "is this round's own delta small enough to earn a
+# light review"; ENS-GSP-CONT-001 FR-040's merge-only admission asks the
+# same call whether that delta is literally nothing. FR-040 requires the
+# second to be "the same function ... already calls, not a second
+# implementation of it", which is what this is - one call site, two
+# readers of `decision`, `reason` and `lines`.
+#
+# Sets AMEND_DECISION/AMEND_REASON/AMEND_LINES. Returns 1 when the plan
+# could not be read at all, with the three left at the values FR-004's
+# own caller has always used for that case: an unavailable check
+# escalates a round rather than failing it, and FR-040 refuses on it.
+amend_plan() {   # amend_plan <repo-dir> <base-ref> <ready-sha> <head-sha>
+  local dir=$1 base=$2 ready=$3 head=$4 js
+  AMEND_DECISION=escalate
+  AMEND_REASON="amendment check unavailable"
+  AMEND_LINES=0
+  [[ -n $head && -n ${AMEND_LIB:-} && -r ${AMEND_LIB:-} ]] || return 1
+  js=$(python3 "$AMEND_LIB" --plan --repo-dir "$dir" \
+         --base "$base" --ready-sha "$ready" --head-sha "$head" \
+         2>/dev/null) || return 1
+  IFS=$'\x1e' read -r AMEND_DECISION AMEND_REASON AMEND_LINES <<<"$(
+    python3 -c 'import json,sys
+d = json.loads(sys.argv[1])
+sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
+      "$js")"
+  return 0
+}
+
 DECIDE_LIB=${GSP_DECIDE_LIB:-}
 if [[ -z $DECIDE_LIB ]]; then
   for _k in "${GSP_LIBEXEC_DIR:-/nonexistent}/gsp-decide" \
@@ -6064,13 +6093,51 @@ case_prior() {   # case_prior <pr> [--scoped]
   gsp_case "$pr" prior "$@" 2>/dev/null || true
 }
 
+# FR-040: the marker that says round <r> on this PR ran UNCOUNTED. One
+# file per round beside the round file itself, the same per-round sidecar
+# convention FR-026's `.scope` already follows; libexec/gsp-case reads it
+# back (`uncounted_marks`) both for `uncounted_rounds` and for FR-042's
+# and FR-043's own bounds, so the record survives a cold start and a
+# rebuild reproduces it byte-for-byte (FR-002). `ack` is the ready_ack
+# head the round's delta was measured against, which is what scopes
+# FR-042's end-of-exemption to one READY cycle.
+uncounted_file() { echo "$CACHE/pr$1-round$2.uncounted"; }
+uncounted_mark() {   # uncounted_mark <pr> <round> <lines> <ack-sha>
+  local f; f=$(uncounted_file "$1" "$2")
+  printf 'round=%s\nlines=%s\nack=%s\n' "$2" "$3" "${4:-}" > "$f.tmp.$$"
+  mv "$f.tmp.$$" "$f"
+}
+
+# FR-040: how many of this PR's rounds ran uncounted. A marker whose own
+# round file is absent is not believed, for the reason gsp-case's
+# `uncounted_marks` states: the marker is written when the round is
+# ADMITTED, and a round that never reached VERDICT is not one of these.
+case_uncounted_done() {   # case_uncounted_done <pr> -> count
+  local pr=$1 f r n=0
+  shopt -s nullglob
+  for f in "$CACHE"/pr"$pr"-round*.uncounted; do
+    r=${f##*round}; r=${r%.uncounted}
+    [[ $r =~ ^[0-9]+$ ]] || continue
+    [[ -e "$CACHE/pr$pr-round$r.md" ]] || continue
+    n=$(( n + 1 ))
+  done
+  shopt -u nullglob
+  echo "$n"
+}
+
 # FR-010: THE round counter. One function, so `build`, `loop` and a bare
 # `gsp review` all read the same number - the PR's cumulative total from
 # next_round()'s existing counting, never an invocation-local loop variable.
+# FR-040: and the COUNTED total, so a merge-only round this cap already
+# admitted is recorded rather than counted - `uncounted_rounds` excluded
+# here is the same exclusion every comparison in §4.10 is measured by.
 case_rounds_done() {   # case_rounds_done <pr>
-  local n; n=$(next_round "$1" 2>/dev/null) || n=1
+  local n u; n=$(next_round "$1" 2>/dev/null) || n=1
   [[ $n =~ ^[0-9]+$ ]] || n=1
-  echo $(( n > 0 ? n - 1 : 0 ))
+  n=$(( n > 0 ? n - 1 : 0 ))
+  u=$(case_uncounted_done "$1")
+  (( u <= n )) || u=$n
+  echo $(( n - u ))
 }
 
 # FR-010 (v1.0.2): THE default, 3, and the same number libexec/gsp-case's
@@ -6207,32 +6274,75 @@ reason=${GSP_CASE_ROUND_CAP_GRANT_REASON:-}"
   return 0
 }
 
-case_round_cap() {   # case_round_cap <pr>
-  local pr=$1 done_n cap esc st=0 ccap capline
-  [[ -n ${CASE_LIB:-} && -r ${CASE_LIB:-} ]] || return 0
-  cap=${GSP_CASE_ROUND_CAP:-$CASE_ROUND_CAP_DEFAULT}
-  ccap=${GSP_CASE_CHURN_CAP:-$CASE_CHURN_CAP_DEFAULT}
-  [[ $ccap =~ ^[0-9]+$ ]] || die "GSP_CASE_CHURN_CAP must be a
-     non-negative integer (0 = unlimited); got '$ccap'"
-  # A misspelt cap is a configuration error, never a silent "cap reached":
-  # treating it as the latter would stop every round on this PR and look
-  # exactly like a converging loop that had run out of budget.
-  [[ $cap =~ ^[0-9]+$ ]] || die "GSP_CASE_ROUND_CAP must be a non-negative
-     integer (0 = unlimited); got '$cap'"
-  done_n=$(case_rounds_done "$pr")
-  # FR-033 first: a grant given in this invocation raises the cap the
-  # two checks below then read, so the order is grant, then validate,
-  # then compare.
-  case_round_cap_grant "$pr" "$cap" "$done_n"
-  # FR-015, before the cap is believed: a raise without a reason is not a
-  # cap at all, and this refuses it ahead of any goose_run. FR-031's own
-  # refusal of the general pair at the convergence stop is in there too.
-  case_round_cap_reason "$pr" "$cap" "$done_n"
-  capline=$(gsp_case "$pr" cap --rounds-done "$done_n" --cap "$cap" \
-    --churn-cap "$ccap" 2>/dev/null) || st=$?
-  # Only 4 is "the cap is spent". Anything else is the helper itself
-  # failing, and a broken index must not become a hard stop on the work.
-  (( st == 4 )) || return 0
+# FR-040/FR-041/FR-042/FR-043: the one point §4.10 touches
+# `case_round_cap`'s refusal. Called only once a cap is already spent,
+# and only from there: 0 admits ONE further round and records it as
+# uncounted, 1 leaves the refusal exactly as it was before this unit.
+#
+# The order is deliberate and is FR-041's own. The three bars that are
+# readable from files already on disk - FR-011/FR-031's park (narrowed
+# by FR-041 for the deferred-alone case), FR-042's BLOCKER/MAJOR raised
+# inside an earlier uncounted round, and FR-043's bound on consecutive
+# uncounted rounds - are asked of libexec/gsp-case FIRST, so FR-040's
+# own admission (which only answers "is this round's plan `lines=0`",
+# never "is the PR parked") is never reached on a PR that is parked, and
+# no clone is synced and no plan is computed for one.
+#
+# Everything readable from files already on disk is decided HERE. The one
+# question that needs a synced review clone - AMEND-001's own plan - is
+# deliberately NOT asked here: FR-040 gives it to `review)`, which is the
+# arm that syncs that clone anyway, so this unit adds no second clone, no
+# second lock, and no clone at all to the arms that only spawn `gsp
+# review` as a child and leave the decision to it.
+case_merge_only_pending() {   # <pr> <done> <cap> <ccap>
+  local pr=$1 done_n=$2 cap=$3 ccap=$4 ack line state streak
+  # ENS-GSP-AMEND-001 FR-007's one escape hatch, honoured here for the
+  # same reason `review)`'s own selection honours it: with the amendment
+  # machinery disabled, libexec/gsp-amendment is never invoked at all,
+  # and a decision FR-040 can only reach THROUGH that plan is not one
+  # this arm may reach without it.
+  [[ ${GSP_AMEND_DISABLE:-0} != 1 ]] || return 1
+  # No `ready_ack` at all is refused exactly as today, with FR-004's own
+  # plan call never made (FR-040's third acceptance).
+  ack=$(ready_ack_sha "$pr")
+  [[ -n $ack ]] || return 1
+  # Captured whole and split after: `cap` exits 4 on the very state this
+  # is asked about, and a pipe into `sed` would hand `set -o pipefail`
+  # that 4 and discard the answer with it.
+  line=$(gsp_case "$pr" cap --rounds-done "$done_n" --cap "$cap" \
+           --churn-cap "$ccap" --ack "$ack" 2>/dev/null) || true
+  line=$(sed -n '2p' <<<"$line")
+  [[ $line == exempt=* ]] || return 1
+  state=${line#exempt=}; state=${state%% *}
+  streak=${line#*streak=}; streak=${streak%% *}
+  case "$state" in
+    blocked)
+      note "#$pr: a BLOCKER/MAJOR was raised inside an uncounted" \
+           "merge-only round, so this round is counted normally until" \
+           "the PR next reaches READY (FR-042)."
+      return 1 ;;
+    bound)
+      note "#$pr: $streak consecutive uncounted merge-only round(s)" \
+           "is this PR's whole bound (FR-043 reads FR-010's own cap," \
+           "$cap), so this round is counted normally."
+      return 1 ;;
+    ready) ;;
+    *) return 1 ;;
+  esac
+  # FR-040: the streak and the ack the admission row names, so `review)`
+  # grades, measures and records this round against the one head the
+  # bars above were read at.
+  CAP_ACK=$ack
+  CAP_STREAK=$streak
+  return 0
+}
+
+# FR-011/FR-031's refusal, in its own function so `review)` can take it
+# at the one later point FR-040 defers it to - after the clone, with
+# AMEND-001's plan answered - and emit exactly the refusal it would have
+# emitted here. The caller exits 4; nothing is printed twice.
+case_round_cap_refuse() {   # <pr> <done> <cap> <ccap> <capline>
+  local pr=$1 done_n=$2 cap=$3 ccap=$4 capline=$5 esc
   esc=$(gsp_case "$pr" escalate --rounds-done "$done_n" --cap "$cap" \
           --churn-cap "$ccap" 2>/dev/null) || esc=""
   note ""
@@ -6257,6 +6367,55 @@ case_round_cap() {   # case_round_cap <pr>
   note "is refused here (FR-031): the one raise past this stop is"
   note "--round-cap-grant <n> --round-cap-grant-reason \"<text>\", at most"
   note "2 rounds, for a fix stated to be small and clear (FR-033)."
+  return 0
+}
+
+case_round_cap() {   # case_round_cap <pr>
+  local pr=$1 done_n cap st=0 ccap capline
+  # FR-040: cleared on every call, so a deferral is never inherited from
+  # a PR this invocation already looked at.
+  CAP_MERGE_ONLY=0; CAP_ACK=
+  [[ -n ${CASE_LIB:-} && -r ${CASE_LIB:-} ]] || return 0
+  cap=${GSP_CASE_ROUND_CAP:-$CASE_ROUND_CAP_DEFAULT}
+  ccap=${GSP_CASE_CHURN_CAP:-$CASE_CHURN_CAP_DEFAULT}
+  [[ $ccap =~ ^[0-9]+$ ]] || die "GSP_CASE_CHURN_CAP must be a
+     non-negative integer (0 = unlimited); got '$ccap'"
+  # A misspelt cap is a configuration error, never a silent "cap reached":
+  # treating it as the latter would stop every round on this PR and look
+  # exactly like a converging loop that had run out of budget.
+  [[ $cap =~ ^[0-9]+$ ]] || die "GSP_CASE_ROUND_CAP must be a non-negative
+     integer (0 = unlimited); got '$cap'"
+  done_n=$(case_rounds_done "$pr")
+  # FR-033 first: a grant given in this invocation raises the cap the
+  # two checks below then read, so the order is grant, then validate,
+  # then compare.
+  case_round_cap_grant "$pr" "$cap" "$done_n"
+  # FR-015, before the cap is believed: a raise without a reason is not a
+  # cap at all, and this refuses it ahead of any goose_run. FR-031's own
+  # refusal of the general pair at the convergence stop is in there too.
+  case_round_cap_reason "$pr" "$cap" "$done_n"
+  capline=$(gsp_case "$pr" cap --rounds-done "$done_n" --cap "$cap" \
+    --churn-cap "$ccap" 2>/dev/null) || st=$?
+  # Only 4 is "the cap is spent". Anything else is the helper itself
+  # failing, and a broken index must not become a hard stop on the work.
+  (( st == 4 )) || return 0
+  # FR-040: the refusal is DEFERRED, not taken, for the one case §4.10
+  # states - a PR carrying a `ready_ack` with nothing of its own on any
+  # of the three bars readable here. The caller that owns the review
+  # clone finishes the decision; every other caller treats 2 as "allowed"
+  # and leaves it to the `gsp review` child it is about to spawn.
+  if case_merge_only_pending "$pr" "$done_n" "$cap" "$ccap"; then
+    # Deferred, so this returns 0 - "another round is allowed" - and
+    # says so in CAP_MERGE_ONLY rather than in a third return code.
+    # Every caller but `review)` drives its rounds through a `gsp
+    # review` child, and that child runs this same check over the same
+    # per-PR state and takes the refusal itself if the plan says the
+    # round is not merge-only after all; none of them needs to know.
+    CAP_MERGE_ONLY=1
+    CAP_DONE=$done_n; CAP_CAP=$cap; CAP_CHURN=$ccap; CAP_LINE=$capline
+    return 0
+  fi
+  case_round_cap_refuse "$pr" "$done_n" "$cap" "$ccap" "$capline"
   return 1
 }
 
@@ -9646,7 +9805,15 @@ review)
   # FR-010/FR-011, first thing: the cap is per-PR state, so a MANUAL review
   # is checked exactly like one a loop drove. Nothing is cloned, installed or
   # paid for past this point once the cap is spent.
+  #
+  # FR-040: except for the one case §4.10 defers to this arm. A 2 here is
+  # "the cap is spent, and every bar readable without the review clone is
+  # clear" - the clone and ENS-GSP-AMEND-001 FR-004's own plan finish the
+  # decision below, at `merge_only_pending`. A parked PR, a missing
+  # `ready_ack`, FR-042's ended cycle and FR-043's spent bound are all
+  # already refused above, so nothing is cloned for any of them.
   case_round_cap "$pr" || exit 4
+  merge_only_pending=${CAP_MERGE_ONLY:-0}
   # FR-010: before any clone or worktree - a lane whose every rung
   # is spent must not pay for setup it cannot use.
   #
@@ -9735,23 +9902,21 @@ review)
   # ready_ack state, and libexec/gsp-amendment is never invoked.
   amend_selected=0
   if [[ ${GSP_AMEND_DISABLE:-0} != 1 ]]; then
-    amend_ack_sha=$(ready_ack_sha "$pr")
+    # FR-040: the ack `case_round_cap` graded the exemption against,
+    # when it deferred one, so the plan below and `uncounted_mark` read
+    # the same head those bars did; otherwise this arm's own reading.
+    amend_ack_sha=${CAP_ACK:-$(ready_ack_sha "$pr")}
     if [[ -n $amend_ack_sha ]]; then
-      amend_decision=escalate; amend_reason="amendment check unavailable"
-      amend_lines=0
       amend_head=$(current_head "$pr") || amend_head=""
-      if [[ -n $amend_head && -n ${AMEND_LIB:-} && -r ${AMEND_LIB:-} ]] \
-         && amend_json=$(python3 "$AMEND_LIB" --plan --repo-dir "$REVIEW" \
-               --base "refs/remotes/origin/$base_branch" \
-               --ready-sha "$amend_ack_sha" --head-sha "$amend_head" \
-               2>/dev/null)
-      then
-        IFS=$'\x1e' read -r amend_decision amend_reason amend_lines <<<"$(
-          python3 -c 'import json,sys
-d = json.loads(sys.argv[1])
-sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
-          "$amend_json")"
-      fi
+      # One call site for FR-004's plan, shared with FR-040's own
+      # admission (amend_plan above). A failure leaves the three at
+      # escalate/"amendment check unavailable"/0, exactly as the inline
+      # call this replaced did.
+      amend_plan "$REVIEW" "refs/remotes/origin/$base_branch" \
+        "$amend_ack_sha" "$amend_head" || true
+      amend_decision=$AMEND_DECISION
+      amend_reason=$AMEND_REASON
+      amend_lines=$AMEND_LINES
       if [[ $amend_decision == amendment ]]; then
         note "amendment: cumulative delta since $amend_ack_sha" \
              "($amend_lines lines)"
@@ -9784,6 +9949,40 @@ sys.stdout.write("\x1e".join([d["decision"], d["reason"], str(d["lines"])]))' \
       else
         incident amend "pr#$pr" escalate "$amend_reason lines=$amend_lines"
       fi
+    fi
+  fi
+
+  # ENS-GSP-CONT-001 FR-040: the refusal `case_round_cap` deferred, now
+  # that the clone is synced and AMEND-001 FR-004's own plan has
+  # answered - read off THAT answer, the one this arm already has, and
+  # never a second plan call of its own. `decision == amendment` with
+  # `lines == 0` is a merge-only round: the head moved only by merging
+  # the base, with no own commit since the PR's last READY head. It
+  # proceeds through the amendment-light recipe the block above has
+  # already selected for it, and the marker written here is what
+  # `gsp-case build` reads back into `uncounted_rounds` (FR-040) and
+  # what FR-042's and FR-043's own bounds are counted from.
+  #
+  # Any other outcome is refused exactly as today, with no further
+  # attempt made: the exemption is `lines=0` only.
+  if (( merge_only_pending == 1 )); then
+    if [[ $amend_decision == amendment && $amend_lines == 0 ]]; then
+      uncounted_mark "$pr" "$r" "$amend_lines" "$amend_ack_sha"
+      note "#$pr: round $r is a merge-only round - the head moved only" \
+           "by merging the base, with no own commit since" \
+           "${amend_ack_sha:0:8} (FR-040)."
+      note "  It is RECORDED in the case file's uncounted_rounds, not" \
+           "counted against FR-010's cap."
+      incident round-cap "${cmd:-gsp} pr#$pr" merge-only \
+        "round=$r lines=$amend_lines streak=${CAP_STREAK:-0} \
+bound=${CAP_CAP:-}"
+    else
+      note "#$pr: the amendment plan reports decision=$amend_decision" \
+           "lines=$amend_lines, so round $r is not a merge-only round" \
+           "and FR-040's exemption does not reach it."
+      case_round_cap_refuse "$pr" "${CAP_DONE:-0}" "${CAP_CAP:-}" \
+        "${CAP_CHURN:-}" "${CAP_LINE:-}"
+      exit 4
     fi
   fi
 
