@@ -6329,10 +6329,10 @@ case_merge_only_pending() {   # <pr> <done> <cap> <ccap>
     ready) ;;
     *) return 1 ;;
   esac
-  # Read by `review)` once the clone is synced: the streak the admission
-  # row names. The head the plan measures against is not carried here -
-  # `review)` reads AMEND-001 FR-004's own `ready_ack_sha`, the one this
-  # arm deliberately leaves to it.
+  # FR-040: the streak and the ack the admission row names, so `review)`
+  # grades, measures and records this round against the one head the
+  # bars above were read at.
+  CAP_ACK=$ack
   CAP_STREAK=$streak
   return 0
 }
@@ -6374,7 +6374,7 @@ case_round_cap() {   # case_round_cap <pr>
   local pr=$1 done_n cap st=0 ccap capline
   # FR-040: cleared on every call, so a deferral is never inherited from
   # a PR this invocation already looked at.
-  CAP_MERGE_ONLY=0
+  CAP_MERGE_ONLY=0; CAP_ACK=
   [[ -n ${CASE_LIB:-} && -r ${CASE_LIB:-} ]] || return 0
   cap=${GSP_CASE_ROUND_CAP:-$CASE_ROUND_CAP_DEFAULT}
   ccap=${GSP_CASE_CHURN_CAP:-$CASE_CHURN_CAP_DEFAULT}
@@ -9902,7 +9902,10 @@ review)
   # ready_ack state, and libexec/gsp-amendment is never invoked.
   amend_selected=0
   if [[ ${GSP_AMEND_DISABLE:-0} != 1 ]]; then
-    amend_ack_sha=$(ready_ack_sha "$pr")
+    # FR-040: the ack `case_round_cap` graded the exemption against,
+    # when it deferred one, so the plan below and `uncounted_mark` read
+    # the same head those bars did; otherwise this arm's own reading.
+    amend_ack_sha=${CAP_ACK:-$(ready_ack_sha "$pr")}
     if [[ -n $amend_ack_sha ]]; then
       amend_head=$(current_head "$pr") || amend_head=""
       # One call site for FR-004's plan, shared with FR-040's own
